@@ -21,7 +21,10 @@
 import type { Request } from "express";
 import { prisma, Prisma, PrismaClient } from "../lib/prismaClient";
 import type { AuditAction } from "../config/auditActions";
-import { clientIp } from "../utils/reqValue";
+import { clientIp, trustedClientIp } from "../utils/reqValue";
+// Circular (authThrottle imports writeAuditSafe); safe because both sides
+// only use each other inside function bodies, never at module load.
+import { countsAsIpFailure, recordIpFailure } from "./authThrottle";
 
 export type AuditClient = PrismaClient | Prisma.TransactionClient;
 
@@ -58,12 +61,24 @@ export async function writeAudit(input: AuditInput, client: AuditClient = prisma
   await client.auditLog.create({ data: await buildData(input, client) });
 }
 
-/** Writes one audit row and never throws. For security events outside a transaction. */
+/**
+ * Writes one audit row and never throws. For security events outside a
+ * transaction. A failed-authentication row (authThrottle.AUTH_FAILURE_ACTIONS)
+ * also counts against the client IP, which blocks the IP after repeated
+ * failures. Doing it here means every failure path is covered, including
+ * future ones.
+ */
 export async function writeAuditSafe(input: AuditInput): Promise<void> {
   try {
     await writeAudit(input, prisma);
   } catch (error) {
     console.error(`[Audit] Failed to write ${input.action}:`, error);
+  }
+  if (countsAsIpFailure(input.action, input.metadata)) {
+    const reason = typeof input.metadata?.reason === "string" ? input.metadata.reason : input.action;
+    await recordIpFailure(input.req ? trustedClientIp(input.req) : input.ipAddress ?? null, reason).catch((error) =>
+      console.error("[Audit] IP failure tracking failed:", error),
+    );
   }
 }
 

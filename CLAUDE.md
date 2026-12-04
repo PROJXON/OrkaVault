@@ -30,7 +30,7 @@ is security-sensitive software; treat it accordingly (below).
 
 ```
 backend/    Express + TS API, Prisma/PostgreSQL, JWT auth   (npm run dev, port 5000/5001)
-frontend/   React 18 + Vite + Electron desktop shell        (npm run dev; npm run electron:dev)
+frontend/   React 19 + Vite + Electron desktop shell        (npm run dev; npm run electron:dev)
 buildlogs/  Per-task change logs — see BUILDLOG.md for the convention
 ```
 
@@ -42,9 +42,15 @@ Run backend and frontend commands from within their own directory.
 - Backend: TypeScript, Express, Prisma. Routes stay thin; business logic
   (secret handling, health scoring, notifications, redis) lives in
   `backend/src/services/`.
-- Frontend: JSX (not TSX) function components, Tailwind for styling,
-  axios via `frontend/src/lib/api.js` (handles JWT attach + refresh —
-  don't hand-roll fetch/auth headers elsewhere).
+- Frontend: JSX (not TSX) function components, axios via
+  `frontend/src/lib/api.js` (handles JWT attach + refresh — don't
+  hand-roll fetch/auth headers elsewhere).
+- **Frontend UI (OrkaOS DS V2):** build UI from `components/kit/`; no new
+  CSS for color/type/radius/shadow; tokens only. App-specific layout
+  classes go in `styles/orkavault.css` as `ov-*`, on V2 tokens, never a
+  literal colour or a Tailwind palette utility (`gray-*`, `red-*`…). No
+  native `title` (use `data-tip`), no `window.confirm` (kit `Confirm`),
+  no emoji. See `ARCHITECTURE.md` §3 "Visual design system".
 - Auth/authorization is enforced **server-side** (`requireAuth` /
   `requireRole` in `backend/src/middleware/auth.ts`). Frontend
   `<ProtectedRoute>` role checks in `App.jsx` are UX only — never treat

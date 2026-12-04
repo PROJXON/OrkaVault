@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Eye, FileText, GitCompare, Megaphone, Pencil, RotateCcw, Trash2, TriangleAlert, X } from "lucide-react";
 import api from "../lib/api";
 import { formatDateTime, formatVersion, useContentState } from "../lib/content";
 import { legalPath, reacceptLabel } from "../lib/contentRegistry";
 import ContentMarkdown from "./ContentMarkdown";
 import { InlineLegalLink } from "./LegalLinks";
 import LineDiff, { diffStats } from "./LineDiff";
+import { Btn, Check, ChipIcon, ErrorState, Field, Head, Icon, Popout, Skeleton, Tag, useConfirm, usePop } from "./kit";
 import { LegalDraftBanner } from "../pages/legal/LegalLayout";
 
-// Settings → Content (Phase 4b, ADMIN). Every policy page and legal banner
-// is edited here. Edits autosave to a draft that users never see; only the
-// publish buttons change what users see:
+// Settings → Content (Phase 4b, ADMIN; restyled on the kit in Phase 10,
+// behaviour unchanged, R14). Every policy page and legal banner is edited
+// here. Edits autosave to a draft that users never see; only the publish
+// buttons change what users see:
 //   policies: "Publish & require re-acceptance" (primary) or "Publish minor
 //             fix" (no re-prompt, for typos/formatting/links);
 //   banners:  "Publish".
@@ -21,42 +22,35 @@ import { LegalDraftBanner } from "../pages/legal/LegalLayout";
 const AUTOSAVE_MS = 800;
 const MINOR_FIX_SOFT_LIMIT = 10; // changed lines before "this looks like more than a minor fix"
 
-function Modal({ title, onClose, children, footer, maxWidth = 760 }) {
+function Modal({ title, icon = "object.doc", onClose, children, footer }) {
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal" style={{ maxWidth, width: "100%" }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="modal-h">
-          <div className="mt grow font-semibold">{title}</div>
-          <button onClick={onClose} className="iconbtn" style={{ width: 32, height: 32 }} aria-label="Close">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="modal-b">{children}</div>
-        {footer && <div className="modal-f">{footer}</div>}
-      </div>
-    </div>
+    <Popout
+      open
+      wide
+      icon={icon}
+      tone="brand"
+      title={title}
+      onClose={onClose}
+      closeOnly={!footer}
+      footer={footer ? <footer>{footer}</footer> : undefined}
+    >
+      <div className="ov-form-stack">{children}</div>
+    </Popout>
   );
 }
 
+const BADGE_TONE = { neutral: "neutral", warn: "warning", info: "brand", ok: "success" };
 function Badge({ tone = "neutral", children }) {
-  const tones = {
-    neutral: "bg-gray-100 text-gray-700 dark:bg-[var(--bg-muted)] dark:text-[var(--text-secondary)]",
-    warn: "bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300",
-    info: "bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300",
-    ok: "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400",
-  };
-  return (
-    <span className={`inline-flex items-center text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${tones[tone]}`}>
-      {children}
-    </span>
-  );
+  return <Tag tone={BADGE_TONE[tone] || "neutral"}>{children}</Tag>;
 }
 
 function Warning({ children }) {
   return (
-    <div className="flex gap-2 p-3 text-sm rounded-sm bg-amber-50 dark:bg-amber-950/20 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-900/40">
-      <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5" />
-      <div>{children}</div>
+    <div className="ov-note" style={{ "--tone": "var(--warning-text)" }}>
+      <span className="ov-note-row">
+        <Icon name="status.attention" size={16} />
+        <span>{children}</span>
+      </span>
     </div>
   );
 }
@@ -64,14 +58,14 @@ function Warning({ children }) {
 function Preview({ isPolicy, title, body, draftBanner }) {
   if (!isPolicy) {
     return (
-      <div className="rounded-md border border-gray-200 dark:border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-sm text-[var(--text-secondary)] [&_strong]:font-semibold [&_strong]:text-[var(--text-primary)]">
+      <div className="ov-preview ov-preview-inline">
         <ContentMarkdown variant="inline">{body}</ContentMarkdown>
       </div>
     );
   }
   return (
-    <div className="legal-prose !max-w-none text-sm rounded-md border border-gray-200 dark:border-[var(--border-subtle)] p-4 overflow-auto max-h-[640px]">
-      <h1 className="!text-2xl">{title || "Untitled"}</h1>
+    <div className="legal-prose ov-preview ov-preview-page">
+      <h1>{title || "Untitled"}</h1>
       {draftBanner && <LegalDraftBanner />}
       <ContentMarkdown>{body}</ContentMarkdown>
     </div>
@@ -132,38 +126,43 @@ function PublishDialog({ mode, entry, title, currentBody, draft, hasTbd, activeU
   return (
     <Modal
       title={heading}
+      icon={mode === "reaccept" ? "object.policy" : "ui.send"}
       onClose={submitting ? () => {} : onClose}
       footer={
         <>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={submitting}>
+          {error && (
+            <span className="foot-x ov-inline-error" role="alert">
+              {error}
+            </span>
+          )}
+          <Btn kind="text" onClick={onClose} disabled={submitting}>
             Cancel
-          </button>
-          <button type="button" className="btn btn-primary btn-sm disabled:opacity-50" onClick={submit} disabled={!canSubmit}>
-            {submitting ? "Publishing..." : mode === "reaccept" ? "Publish and re-prompt users" : "Publish now"}
-          </button>
+          </Btn>
+          <Btn kind="filled" icon="ui.send" onClick={submit} disabled={!canSubmit} loading={submitting}>
+            {mode === "reaccept" ? "Publish and re-prompt users" : "Publish now"}
+          </Btn>
         </>
       }
     >
-      <p className="text-sm text-gray-800 dark:text-[var(--text-primary)] font-medium">{summary}</p>
+      <p className="ov-cell-main">{summary}</p>
 
-      <label className="block text-sm">
-        <span className="font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-          {mode === "reaccept"
-            ? "Change note (shown to users as \"What changed\")"
+      <Field
+        label={
+          mode === "reaccept"
+            ? 'Change note (shown to users as "What changed")'
             : mode === "minor"
               ? "Change note (internal: what was fixed)"
-              : "Change note (internal)"}
-        </span>
-        <textarea
-          rows={2}
-          maxLength={300}
-          value={changeNote}
-          onChange={(e) => setChangeNote(e.target.value)}
-          placeholder={mode === "reaccept" ? "e.g. Added the hosting region" : "e.g. Fixed a broken link"}
-          className="mt-1 w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-sm"
-        />
-        <span className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">{changeNote.length}/300</span>
-      </label>
+              : "Change note (internal)"
+        }
+        type="textarea"
+        icon="field.f-long"
+        rows={2}
+        maxLength={300}
+        value={changeNote}
+        onChange={(e) => setChangeNote(e.target.value)}
+        placeholder={mode === "reaccept" ? "e.g. Added the hosting region" : "e.g. Fixed a broken link"}
+        hint={`${changeNote.length}/300`}
+      />
 
       {looksBig && (
         <Warning>
@@ -173,23 +172,16 @@ function PublishDialog({ mode, entry, title, currentBody, draft, hasTbd, activeU
       )}
 
       {needsTbdConfirm && (
-        <Warning>
-          The text still contains [TBD] placeholders and the DRAFT banner is off.
-          <label className="mt-2 flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={allowTbd} onChange={(e) => setAllowTbd(e.target.checked)} />
-            Publish with the placeholders anyway
-          </label>
-        </Warning>
+        <>
+          <Warning>The text still contains [TBD] placeholders and the DRAFT banner is off.</Warning>
+          <Check label="Publish with the placeholders anyway" checked={allowTbd} onChange={setAllowTbd} />
+        </>
       )}
 
       <div>
-        <p className="text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">
-          Changes from the published version
-        </p>
+        <div className="ok-kicker ov-home-kick">Changes from the published version</div>
         <LineDiff from={currentBody} to={draft.body} />
       </div>
-
-      {error && <p className="text-sm text-brand-red">{error}</p>}
     </Modal>
   );
 }
@@ -212,11 +204,9 @@ function HistoryPanel({ entry, reloadKey, onRestore }) {
       .catch((e) => setError(e.response?.data?.error || "Failed to load history."));
   }, [entry.key, reloadKey]);
 
-  const fetchVersion = async (version) =>
-    (await api.get(`/content/${entry.key}/versions/${encodeURIComponent(version)}`)).data;
+  const fetchVersion = async (version) => (await api.get(`/content/${entry.key}/versions/${encodeURIComponent(version)}`)).data;
 
-  const toggle = (version) =>
-    setSelected((s) => (s.includes(version) ? s.filter((v) => v !== version) : [...s, version].slice(-2)));
+  const toggle = (version) => setSelected((s) => (s.includes(version) ? s.filter((v) => v !== version) : [...s, version].slice(-2)));
 
   const view = async (row) => {
     try {
@@ -245,73 +235,75 @@ function HistoryPanel({ entry, reloadKey, onRestore }) {
   };
 
   return (
-    <div className="mt-6">
-      <div className="flex items-center justify-between mb-2">
-        <h4 className="text-sm font-semibold text-gray-800 dark:text-[var(--text-primary)]">Published versions</h4>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm disabled:opacity-50"
-          disabled={selected.length !== 2}
-          onClick={compare}
-          title="Tick two versions to compare them"
-        >
-          <GitCompare className="w-4 h-4" /> Compare selected
-        </button>
-      </div>
-      {error && <p className="text-sm text-brand-red mb-2">{error}</p>}
+    <div className="ov-content-history">
+      <Head
+        icon="ui.history"
+        tone="neutral"
+        title="Published versions"
+        tools={
+          <Btn
+            size="sm"
+            kind="outlined"
+            icon="object.merge"
+            disabled={selected.length !== 2}
+            onClick={compare}
+            data-tip="Tick two versions to compare them"
+          >
+            Compare selected
+          </Btn>
+        }
+      />
+      {error && <p className="ov-inline-error">{error}</p>}
       {!rows ? (
-        <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)]">Loading…</p>
+        <Skeleton kind="row" n={3} />
       ) : (
-        <ul className="divide-y divide-gray-200 dark:divide-[var(--border-subtle)] border border-gray-200 dark:border-[var(--border-subtle)] rounded-md">
+        <ul>
           {rows.map((r, i) => (
-            <li key={r.version} className="px-3 py-2 text-sm flex flex-wrap items-start gap-x-3 gap-y-1">
-              <input
-                type="checkbox"
-                className="mt-1"
+            <li key={r.version} className="ok-mini ov-wa-item">
+              <Check
+                label={<span className="ok-sr">Select version {formatVersion(r.version)} to compare</span>}
                 checked={selected.includes(r.version)}
                 onChange={() => toggle(r.version)}
-                aria-label={`Select version ${formatVersion(r.version)} to compare`}
               />
-              <div className="min-w-0 grow">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-gray-900 dark:text-[var(--text-primary)]">{formatVersion(r.version)}</span>
-                  {isPolicy ? (
-                    r.requiresReacceptance ? <Badge tone="info">Re-acceptance</Badge> : <Badge>Minor fix</Badge>
-                  ) : null}
+              <span className="ok-grow ov-mini-txt">
+                <span className="ok-row-flex ov-wrap">
+                  <span className="ov-cell-main">{formatVersion(r.version)}</span>
+                  {isPolicy ? r.requiresReacceptance ? <Badge tone="info">Re-acceptance</Badge> : <Badge>Minor fix</Badge> : null}
                   {i === 0 && <Badge tone="ok">Current</Badge>}
-                </div>
-                <p className="text-gray-600 dark:text-[var(--text-secondary)]">{r.changeNote}</p>
-                <p className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
+                </span>
+                <span className="ov-notes">{r.changeNote}</span>
+                <span className="ov-sub">
                   {r.publishedBy ? `by ${r.publishedBy}` : "seeded"}
                   {isPolicy && entry.acceptance !== "consent" && ` · accepted by ${r.acceptedBy} user${r.acceptedBy === 1 ? "" : "s"}`}
                   {` · sha256 ${r.bodySha256.slice(0, 12)}…`}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => view(r)}>
-                  <Eye className="w-4 h-4" /> View
-                </button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => restore(r)} title="Copy this text into the draft">
-                  <RotateCcw className="w-4 h-4" /> Start draft from this
-                </button>
-              </div>
+                </span>
+              </span>
+              <span className="end">
+                <Btn kind="text" size="sm" icon="ui.view" onClick={() => view(r)}>
+                  View
+                </Btn>
+                <Btn kind="text" size="sm" icon="ui.undo" onClick={() => restore(r)} data-tip="Copy this text into the draft">
+                  Start draft from this
+                </Btn>
+              </span>
             </li>
           ))}
         </ul>
       )}
 
       {viewing && (
-        <Modal title={`Version ${formatVersion(viewing.version)}`} onClose={() => setViewing(null)}>
+        <Modal title={`Version ${formatVersion(viewing.version)}`} icon="ui.view" onClose={() => setViewing(null)}>
           <Preview isPolicy={isPolicy} title={viewing.title} body={viewing.body} draftBanner={viewing.draftBanner} />
         </Modal>
       )}
       {comparing && (
         <Modal
           title={`Compare ${formatVersion(comparing.older.version)} → ${formatVersion(comparing.newer.version)}`}
+          icon="object.merge"
           onClose={() => setComparing(null)}
         >
           {comparing.older.title !== comparing.newer.title && (
-            <p className="text-sm">
+            <p className="ov-notes">
               Title: <s>{comparing.older.title}</s> → {comparing.newer.title}
             </p>
           )}
@@ -327,6 +319,8 @@ function HistoryPanel({ entry, reloadKey, onRestore }) {
 function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
   const isPolicy = entry.kind === "policy";
   const { refreshContent } = useContentState();
+  const confirm = useConfirm();
+  const pop = usePop();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [current, setCurrent] = useState(null);
@@ -400,12 +394,13 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
   };
 
   const discard = async () => {
-    if (!window.confirm("Discard this draft? The published version stays as it is.")) return;
+    if (!(await confirm({ verb: "Discard draft of", action: "Discard", object: entry.label, keepLabel: "Keep draft", text: "The published version stays as it is." }))) return;
     clearTimeout(timer.current);
     seq.current++;
     try {
       await api.delete(`/content/${entry.key}/draft`);
       setNotice("Draft discarded.");
+      pop("Draft discarded");
       await load();
       onChanged();
     } catch (e) {
@@ -413,8 +408,19 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
     }
   };
 
-  const restore = (version) => {
-    if (draftInfo && !window.confirm(`Replace your current draft with the text of version ${formatVersion(version.version)}?`)) return;
+  const restore = async (version) => {
+    if (
+      draftInfo &&
+      !(await confirm({
+        verb: "Replace draft of",
+        action: "Replace",
+        object: entry.label,
+        keepLabel: "Keep draft",
+        icon: "ui.undo",
+        text: `Your current draft is replaced with the text of version ${formatVersion(version.version)}.`,
+      }))
+    )
+      return;
     const next = {
       title: version.title || fields.title,
       body: version.body,
@@ -429,6 +435,7 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
   const onPublished = async (published) => {
     setDialog(null);
     setNotice(`Published version ${formatVersion(published.version)}.`);
+    pop(`Published ${formatVersion(published.version)}`);
     await load();
     setHistoryKey((k) => k + 1);
     onChanged();
@@ -441,25 +448,29 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
   const publicPath = legalPath(entry.key);
 
   if (loading && !current && !loadError) {
-    return <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)]">Loading…</p>;
+    return (
+      <section className="ok-card">
+        <Skeleton kind="row" n={6} />
+      </section>
+    );
   }
 
   return (
-    <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-      <div className="px-6 py-4 border-b border-gray-200 dark:border-[var(--border-subtle)] flex flex-wrap items-center gap-3">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
-          <ArrowLeft className="w-4 h-4" /> All content
-        </button>
-        <div className="min-w-0 grow">
-          <h3 className="text-lg font-medium text-gray-900 dark:text-[var(--text-primary)]">{entry.label}</h3>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
+    <section className="ok-card">
+      <header className="ov-content-head">
+        <Btn kind="text" size="sm" icon="ui.left" onClick={onBack}>
+          All content
+        </Btn>
+        <ChipIcon icon={isPolicy ? "object.policy" : "object.announce"} tone="brand" />
+        <div className="ok-grow ov-mini-txt">
+          <h3 className="ok-h3">{entry.label}</h3>
+          <span className="ov-sub">
             {draftInfo ? (
               <>
-                <strong className="text-amber-700 dark:text-amber-300">Editing draft</strong> — users still see version{" "}
-                {current ? formatVersion(current.version) : "none"}
+                <b className="ov-draft-flag">Editing draft</b>: users still see version {current ? formatVersion(current.version) : "none"}
               </>
             ) : (
-              <>No draft. Edits create one — users keep seeing version {current ? formatVersion(current.version) : "none"} until you publish.</>
+              <>No draft. Edits create one; users keep seeing version {current ? formatVersion(current.version) : "none"} until you publish.</>
             )}
             {publicPath && current && (
               <>
@@ -467,9 +478,9 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
                 <InlineLegalLink to={publicPath}>View live page</InlineLegalLink>
               </>
             )}
-          </p>
+          </span>
         </div>
-        <span className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]" aria-live="polite">
+        <span className="ov-sub" aria-live="polite">
           {saveState === "pending" || saveState === "saving"
             ? "Saving…"
             : saveState === "saved"
@@ -478,17 +489,25 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
                 ? `Last edited ${formatDateTime(draftInfo.updatedAt)}${draftInfo.updatedBy ? ` by ${draftInfo.updatedBy}` : ""}`
                 : ""}
         </span>
-      </div>
+      </header>
 
-      <div className="px-6 py-5 flex flex-col gap-4">
-        {loadError && <p className="text-sm text-brand-red">{loadError}</p>}
-        {notice && <p className="text-sm text-green-700 dark:text-green-400">{notice}</p>}
-        {saveState === "error" && saveError && <p className="text-sm text-brand-red">{saveError}</p>}
+      <div className="ov-form-stack">
+        {loadError && <ErrorState text={loadError} onRetry={load} />}
+        {notice && (
+          <p className="ov-ok-note" role="status">
+            <Icon name="status.check" size={14} /> {notice}
+          </p>
+        )}
+        {saveState === "error" && saveError && (
+          <div className="ov-mpage-error" role="alert">
+            <span>{saveError}</span>
+          </div>
+        )}
 
         {meta.staleBase && (
           <Warning>
-            A new version ({current ? formatVersion(current.version) : "?"}) was published after this draft was started, so the
-            draft may be missing those changes. Check the diff before publishing, or discard the draft and start again.
+            A new version ({current ? formatVersion(current.version) : "?"}) was published after this draft was started, so the draft may
+            be missing those changes. Check the diff before publishing, or discard the draft and start again.
           </Warning>
         )}
         {warnings?.missingAnchors?.length > 0 && (
@@ -502,89 +521,71 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
         )}
 
         {isPolicy && (
-          <div className="flex flex-wrap items-end gap-4">
-            <label className="block text-sm grow min-w-[220px]">
-              <span className="font-medium text-gray-700 dark:text-[var(--text-secondary)]">Title</span>
-              <input
-                type="text"
-                value={fields.title}
-                maxLength={200}
-                onChange={(e) => edit({ title: e.target.value })}
-                className="mt-1 w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-[var(--text-secondary)] cursor-pointer pb-2">
-              <input type="checkbox" checked={fields.draftBanner} onChange={(e) => edit({ draftBanner: e.target.checked })} />
-              Show DRAFT banner
-            </label>
+          <div className="ov-content-title">
+            <Field
+              className="ok-grow"
+              label="Title"
+              icon="field.f-text"
+              value={fields.title}
+              maxLength={200}
+              onChange={(e) => edit({ title: e.target.value })}
+            />
+            <Check label="Show DRAFT banner" checked={fields.draftBanner} onChange={(on) => edit({ draftBanner: on })} />
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-[var(--text-secondary)]">Markdown</span>
-            <textarea
-              value={fields.body}
-              onChange={(e) => edit({ body: e.target.value })}
-              rows={isPolicy ? 24 : 6}
-              spellCheck
-              className="mt-1 w-full font-mono text-xs leading-relaxed border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2"
-            />
-            <span className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-              {fields.body.length.toLocaleString()}/{entry.maxLength.toLocaleString()} characters · Markdown with tables; HTML
-              and images are not rendered. Use <code>{"{#id}"}</code> after a heading to fix its anchor.
-            </span>
-          </label>
-          <div className="text-sm">
-            <span className="font-medium text-gray-700 dark:text-[var(--text-secondary)]">Preview</span>
-            <div className="mt-1">
-              <Preview isPolicy={isPolicy} title={fields.title} body={fields.body} draftBanner={fields.draftBanner} />
-            </div>
+        <div className="ov-content-edit">
+          <Field
+            label="Markdown"
+            type="textarea"
+            icon="field.f-long"
+            value={fields.body}
+            onChange={(e) => edit({ body: e.target.value })}
+            rows={isPolicy ? 24 : 6}
+            spellCheck
+            inputClassName="ov-mono ov-md-input"
+            hint={
+              <>
+                {fields.body.length.toLocaleString()}/{entry.maxLength.toLocaleString()} characters · Markdown with tables; HTML and images
+                are not rendered. Use <code>{"{#id}"}</code> after a heading to fix its anchor.
+              </>
+            }
+          />
+          <div className="ok-field">
+            <label>
+              <Icon name="ui.view" size={14} />
+              Preview
+            </label>
+            <Preview isPolicy={isPolicy} title={fields.title} body={fields.body} draftBanner={fields.draftBanner} />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-200 dark:border-[var(--border-subtle)]">
+        <div className="ov-content-actions">
           {draftInfo && (
-            <button type="button" className="btn btn-ghost btn-sm text-brand-red" onClick={discard}>
-              <Trash2 className="w-4 h-4" /> Discard draft
-            </button>
+            <Btn kind="text" icon="ui.trash" className="ov-danger-text" onClick={discard}>
+              Discard draft
+            </Btn>
           )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {!canPublish && (
-              <span className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-                {busy ? "Saving…" : !draftInfo ? "No draft to publish" : !meta.changed ? "Draft matches the published version" : ""}
-              </span>
-            )}
-            {isPolicy ? (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm disabled:opacity-50"
-                  disabled={!canPublish}
-                  onClick={() => setDialog("minor")}
-                >
-                  Publish minor fix
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm disabled:opacity-50"
-                  disabled={!canPublish}
-                  onClick={() => setDialog("reaccept")}
-                >
-                  {reacceptLabel(entry.acceptance)}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm disabled:opacity-50"
-                disabled={!canPublish}
-                onClick={() => setDialog("publish")}
-              >
-                Publish
-              </button>
-            )}
-          </div>
+          <span className="ok-grow" />
+          {!canPublish && (
+            <span className="ov-sub">
+              {busy ? "Saving…" : !draftInfo ? "No draft to publish" : !meta.changed ? "Draft matches the published version" : ""}
+            </span>
+          )}
+          {isPolicy ? (
+            <>
+              <Btn kind="outlined" icon="ui.edit" disabled={!canPublish} onClick={() => setDialog("minor")}>
+                Publish minor fix
+              </Btn>
+              <Btn kind="filled" icon="object.policy" disabled={!canPublish} onClick={() => setDialog("reaccept")}>
+                {reacceptLabel(entry.acceptance)}
+              </Btn>
+            </>
+          ) : (
+            <Btn kind="filled" icon="ui.send" disabled={!canPublish} onClick={() => setDialog("publish")}>
+              Publish
+            </Btn>
+          )}
         </div>
 
         <HistoryPanel entry={entry} reloadKey={historyKey} onRestore={restore} />
@@ -603,7 +604,7 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
           onPublished={onPublished}
         />
       )}
-    </div>
+    </section>
   );
 }
 
@@ -611,14 +612,14 @@ function ContentEditor({ entry, activeUsers, onBack, onChanged }) {
 
 function ContentRow({ item, onEdit }) {
   return (
-    <li className="px-6 py-3 flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)]">{item.label}</span>
-          <code className="text-[11px] text-gray-500 dark:text-[var(--text-tertiary)]">{item.key}</code>
-          {item.draft && <Badge tone="warn">Draft — not published</Badge>}
-        </div>
-        <p className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
+    <li className="ok-mini ov-wa-item">
+      <span className="ok-grow ov-mini-txt">
+        <span className="ok-row-flex ov-wrap">
+          <span className="ov-cell-main">{item.label}</span>
+          <code className="ov-sub ov-mono">{item.key}</code>
+          {item.draft && <Badge tone="warn">Draft, not published</Badge>}
+        </span>
+        <span className="ov-sub">
           {item.current ? (
             <>
               Version {formatVersion(item.current.version)}
@@ -627,13 +628,14 @@ function ContentRow({ item, onEdit }) {
           ) : (
             "Not published yet"
           )}
-          {item.draft &&
-            ` · draft last edited ${formatDateTime(item.draft.updatedAt)}${item.draft.updatedBy ? ` by ${item.draft.updatedBy}` : ""}`}
-        </p>
-      </div>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onEdit(item.key)}>
-        <Pencil className="w-4 h-4" /> Edit
-      </button>
+          {item.draft && ` · draft last edited ${formatDateTime(item.draft.updatedAt)}${item.draft.updatedBy ? ` by ${item.draft.updatedBy}` : ""}`}
+        </span>
+      </span>
+      <span className="end">
+        <Btn kind="outlined" size="sm" icon="ui.edit" onClick={() => onEdit(item.key)}>
+          Edit
+        </Btn>
+      </span>
     </li>
   );
 }
@@ -672,46 +674,30 @@ export default function ContentTab() {
     );
   }
 
+  // Drafts are never shown to users; only a publish button changes what they see.
   const groups = [
-    { kind: "policy", label: "Policies", icon: FileText, hint: "Full pages users accept. Publishing can require everyone to accept again." },
-    { kind: "banner", label: "Banners", icon: Megaphone, hint: "Short notices and labels. No acceptance; Publish shows the new text." },
+    { kind: "policy", label: "Policies", icon: "object.policy" },
+    { kind: "banner", label: "Banners", icon: "object.announce" },
   ];
 
-  return (
-    <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-      <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)]">
-        <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">Content</h3>
-        <p className="mt-1 text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-          Policy pages and legal banners. Edits are saved as drafts that users never see; nothing changes until you press a
-          publish button. Every published version is kept.
-        </p>
-      </div>
-      {error && (
-        <div className="px-6 py-3 bg-red-50 border-b border-red-100">
-          <p className="text-sm text-brand-red">{error}</p>
-        </div>
-      )}
-      {!summary ? (
-        !error && <p className="px-6 py-4 text-sm text-gray-500 dark:text-[var(--text-tertiary)]">Loading...</p>
-      ) : (
-        groups.map((g) => (
-          <div key={g.kind}>
-            <div className="px-6 pt-4 pb-2 bg-gray-50 dark:bg-[var(--bg-canvas)] border-b border-gray-200 dark:border-[var(--border-subtle)]">
-              <h4 className="text-sm font-semibold text-gray-700 dark:text-[var(--text-secondary)] flex items-center gap-2">
-                <g.icon className="w-4 h-4" /> {g.label}
-              </h4>
-              <p className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">{g.hint}</p>
-            </div>
-            <ul className="divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-              {summary.items
-                .filter((i) => i.kind === g.kind)
-                .map((item) => (
-                  <ContentRow key={item.key} item={item} onEdit={setSelectedKey} />
-                ))}
-            </ul>
-          </div>
-        ))
-      )}
-    </div>
-  );
+  if (!summary) {
+    return (
+      <section className="ok-card">
+        {error ? <ErrorState text={error} onRetry={loadSummary} /> : <Skeleton kind="row" n={5} />}
+      </section>
+    );
+  }
+
+  return groups.map((g) => (
+    <section key={g.kind} className="ok-card">
+      <Head icon={g.icon} tone="brand" title={g.label} />
+      <ul>
+        {summary.items
+          .filter((i) => i.kind === g.kind)
+          .map((item) => (
+            <ContentRow key={item.key} item={item} onEdit={setSelectedKey} />
+          ))}
+      </ul>
+    </section>
+  ));
 }

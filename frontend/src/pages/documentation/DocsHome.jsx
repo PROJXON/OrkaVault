@@ -1,59 +1,43 @@
 import React from "react";
-import { Link } from "react-router-dom";
-import { Code2, HelpCircle, ScrollText } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/authContext";
+import { Tag, Tile } from "../../components/kit";
 import { DOC_POLICIES } from "./docsNav";
 
-// /docs (Phase 4d): entry point for the Documentation section.
-function DocCard({ to, icon: Icon, title, children, badge }) {
-  const inner = (
-    <>
-      <div className="flex items-center gap-3 mb-2">
-        <Icon width={20} height={20} className="shrink-0 text-[var(--brand-text)]" />
-        <h2 className="font-semibold text-[var(--text-primary)]">{title}</h2>
-        {badge && <span className="badge-pill ml-auto">{badge}</span>}
-      </div>
-      <div className="text-sm text-[var(--text-secondary)]">{children}</div>
-    </>
-  );
-  if (!to) {
-    return (
-      <div className="card p-5 opacity-60" aria-disabled="true">
-        {inner}
-      </div>
-    );
-  }
-  return (
-    <Link to={to} className="card p-5 block transition-colors hover:border-[var(--border-strong)]">
-      {inner}
-    </Link>
-  );
-}
-
+// /docs (Phase 4d; V2 tiles Phase 11): entry point for the Documentation
+// section. No page header: the path pill names the page.
 export default function DocsHome() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN";
 
   return (
-    <div className="max-w-5xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-[var(--text-primary)]">Documentation</h1>
-        <p className="mt-2 text-sm text-[var(--text-secondary)]">Policies, integration guides and answers about OrkaVault.</p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {/* UX only: GET /api/docs/rest-api is the real ADMIN gate. */}
-        {isAdmin && (
-          <DocCard to="/docs/api" icon={Code2} title="REST API" badge="Admins">
-            Read-only audit log API for authorized security-monitoring applications: authentication, endpoints,
-            polling, errors and the audit action catalog.
-          </DocCard>
-        )}
-        <DocCard to="/docs/policies" icon={ScrollText} title="Policies">
-          {DOC_POLICIES.map((p) => p.label).join(" · ")}
-        </DocCard>
-        <DocCard icon={HelpCircle} title="FAQs" badge="Coming soon">
-          Answers to common questions about requesting and using shared credentials.
-        </DocCard>
+    <div className="page ov-mpage">
+      <div className="page-inner">
+        <div className="ok-tiles ov-doc-tiles">
+          {/* UX only: GET /api/docs/rest-api is the real ADMIN gate. */}
+          {isAdmin && (
+            <Tile
+              icon="ui.script"
+              title="REST API"
+              meta={<span className="ov-tile-meta">Read-only audit log API · <Tag icon="ui.admin">Admins</Tag></span>}
+              onSelect={() => navigate("/docs/api")}
+            />
+          )}
+          <Tile
+            icon="object.policy"
+            title="Policies"
+            meta={<span className="ov-tile-meta">{DOC_POLICIES.map((p) => p.label).join(" · ")}</span>}
+            onSelect={() => navigate("/docs/policies")}
+          />
+          <Tile
+            icon="ui.help"
+            tone="neutral"
+            title="FAQs"
+            className="ov-tile-off"
+            meta={<Tag>Coming soon</Tag>}
+          />
+        </div>
       </div>
     </div>
   );

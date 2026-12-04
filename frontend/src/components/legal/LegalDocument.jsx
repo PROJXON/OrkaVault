@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { Cookie } from "lucide-react";
 import ContentMarkdown from "../ContentMarkdown";
+import { Btn } from "../kit";
 import { LegalDraftBanner } from "../../pages/legal/LegalLayout";
 import { formatVersion, useContent, useContentState } from "../../lib/content";
 import { LEGAL_PAGES } from "../../lib/contentRegistry";
@@ -38,10 +38,9 @@ export default function LegalDocument({ page, children }) {
 
   const actions =
     key === "COOKIES" && !isDesktopApp() ? (
-      <button type="button" className="btn btn-ghost btn-sm" onClick={openConsentSettings}>
-        <Cookie width={16} height={16} />
-        <span className="hidden sm:inline">Cookie settings</span>
-      </button>
+      <Btn kind="text" size="sm" icon="ui.sliders" onClick={openConsentSettings}>
+        Cookie settings
+      </Btn>
     ) : null;
 
   const parts = item

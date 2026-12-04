@@ -19,7 +19,7 @@ import { verifyDiscordSignature } from "../services/discordSignature";
 import { createLinkCode, consumeLinkCode } from "../services/discordLink";
 import { approveAccessRequest, denyAccessRequest, RequestActionError, RequestActor } from "../services/accessRequests";
 import { clientIp } from "../utils/reqValue";
-import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
+import { requireAuth, hasCurrentMfa, AuthenticatedRequest } from "../middleware/auth";
 import { hasPendingAcceptances } from "../services/legalAcceptance";
 import { writeAuditSafe } from "../services/audit";
 
@@ -43,12 +43,12 @@ async function resolveActorByDiscordId(discordUserId: string): Promise<RequestAc
   });
   if (!user) return null;
   // Same gates requireAuth applies on the web: deactivated accounts, an
-  // policy (Terms, Privacy, System Use Notice) still pending, or no MFA
-  // can't act from Discord.
+  // policy (Terms, Privacy, System Use Notice) still pending, or no current
+  // MFA (none yet, or an admin-forced re-enrollment) can't act from Discord.
   if (!user.active) {
     return { error: "Your linked OrkaVault account is deactivated or pending approval." };
   }
-  if (!user.mfaEnabled || (await hasPendingAcceptances(user.id))) {
+  if (!hasCurrentMfa(user) || (await hasPendingAcceptances(user.id))) {
     return { error: "Sign in to OrkaVault on the web and finish account setup (updated policies, MFA) before approving from Discord." };
   }
   if (user.role !== "MANAGER" && user.role !== "ADMIN") {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { Clock } from "lucide-react";
 import api from "../../lib/api";
+import { Icon, Tag } from "../../components/kit";
 import LegalLayout, { LegalDraftBanner } from "./LegalLayout";
 import ContentMarkdown from "../../components/ContentMarkdown";
 import { formatVersion, useContent } from "../../lib/content";
@@ -54,19 +54,23 @@ export function LegalVersionList() {
       ) : error ? (
         <p>{error}</p>
       ) : (
-        <ol className="flex flex-col gap-3 mt-6 !list-none !pl-0">
+        <ol className="ov-versions">
           {data.map((v, i) => (
-            <li key={v.version} className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] p-3 !mt-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Link to={`/legal/${page}/versions/${encodeURIComponent(v.version)}`} className="font-semibold">
+            <li key={v.version}>
+              <div className="ov-versions-row">
+                <Link to={`/legal/${page}/versions/${encodeURIComponent(v.version)}`} className="ov-versions-v">
                   {formatVersion(v.version)}
                 </Link>
-                <span className="text-xs text-[var(--text-tertiary)]">
+                <Tag tone={v.requiresReacceptance ? "brand" : "neutral"}>
                   {v.requiresReacceptance ? "Required acceptance" : "Minor update"}
-                  {i === 0 && " · Current"}
-                </span>
+                </Tag>
+                {i === 0 && (
+                  <Tag icon="status.done" tone="success">
+                    Current
+                  </Tag>
+                )}
               </div>
-              {v.changeNote && <p className="!mb-0 mt-1 text-sm">{v.changeNote}</p>}
+              {v.changeNote && <p className="ov-versions-note">{v.changeNote}</p>}
             </li>
           ))}
         </ol>
@@ -106,8 +110,8 @@ export function LegalVersionView() {
       }
       notice={
         <>
-          <div role="note" className="legal-draft !text-[var(--info-text)] !bg-[var(--info-subtle)] !border-[var(--info-border)]">
-            <Clock width={18} height={18} className="shrink-0 mt-0.5" />
+          <div role="note" className="legal-draft legal-old">
+            <Icon name="ui.history" size={18} />
             <div>
               You're viewing the version from {formatVersion(data.version)}.{" "}
               <Link to={`/legal/${page}`}>View current</Link>

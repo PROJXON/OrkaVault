@@ -6,6 +6,7 @@ import { Router, Response } from "express";
 import { prisma } from "../lib/prismaClient";
 import { requireAuth, requireRole, AuthenticatedRequest } from "../middleware/auth";
 import { asString } from "../utils/reqValue";
+import { writeAudit } from "../services/audit";
 import {
   syncConnectedApps,
   syncConnectedAppsForUser,
@@ -31,11 +32,13 @@ router.get(
   requireAuth,
   requireRole("ADMIN"),
   async (req: AuthenticatedRequest, res: Response) => {
-    const { eventType, userEmail, flagged, limit } = req.query;
+    const { eventType, userEmail, flagged, reviewed, limit } = req.query;
     const where: any = {};
     if (eventType) where.eventType = eventType as string;
     if (userEmail) where.userEmail = userEmail as string;
     if (flagged !== undefined) where.flagged = flagged === "true";
+    // Phase 9: reviewed=false → flagged events nobody has acknowledged yet.
+    if (reviewed !== undefined) where.reviewedAt = reviewed === "true" ? { not: null } : null;
 
     try {
       const events = await prisma.workspaceActivityEvent.findMany({
@@ -69,6 +72,94 @@ router.get(
     } catch (error) {
       console.error("[WorkspaceActivity]", error);
       res.status(500).json({ error: "Failed to fetch workspace activity." });
+    }
+  },
+);
+
+// POST /api/workspace-activity/acknowledge-all — acknowledge every flagged
+// event still open [ADMIN] (Phase 9: the "Workspace alerts reviewed" loop
+// step). One AuditLog row with the count, written in the same transaction.
+router.post(
+  "/acknowledge-all",
+  requireAuth,
+  requireRole("ADMIN"),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const count = await prisma.$transaction(async (tx) => {
+        const { count } = await tx.workspaceActivityEvent.updateMany({
+          where: { flagged: true, reviewedAt: null },
+          data: { reviewedAt: new Date(), reviewedById: req.user!.id },
+        });
+        if (count > 0) {
+          await writeAudit(
+            {
+              action: "WORKSPACE_ALERTS_BULK_ACKNOWLEDGED",
+              userId: req.user!.id,
+              actorEmail: req.user!.email,
+              metadata: { count },
+              req,
+            },
+            tx,
+          );
+        }
+        return count;
+      });
+      res.json({ acknowledged: count });
+    } catch (error) {
+      console.error("[WorkspaceActivity] acknowledge-all", error);
+      res.status(500).json({ error: "Failed to acknowledge the alerts." });
+    }
+  },
+);
+
+// POST /api/workspace-activity/:id/acknowledge — acknowledge one flagged
+// event [ADMIN]. Idempotent: an already acknowledged event returns 200 and
+// writes no second audit row. Unflagged events can't be acknowledged (400).
+router.post(
+  "/:id/acknowledge",
+  requireAuth,
+  requireRole("ADMIN"),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const id = asString(req.params.id)!;
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        const event = await tx.workspaceActivityEvent.findUnique({
+          where: { id },
+          select: { id: true, flagged: true, reviewedAt: true, eventType: true, userEmail: true },
+        });
+        if (!event) return { status: 404 as const };
+        if (!event.flagged) return { status: 400 as const };
+        if (event.reviewedAt) return { status: 200 as const, reviewedAt: event.reviewedAt };
+        // Conditional update: two admins clicking at once write one row.
+        const { count } = await tx.workspaceActivityEvent.updateMany({
+          where: { id, reviewedAt: null },
+          data: { reviewedAt: new Date(), reviewedById: req.user!.id },
+        });
+        if (count > 0) {
+          await writeAudit(
+            {
+              action: "WORKSPACE_ALERT_ACKNOWLEDGED",
+              userId: req.user!.id,
+              actorEmail: req.user!.email,
+              metadata: { eventId: event.id, eventType: event.eventType, workspaceUserEmail: event.userEmail },
+              req,
+            },
+            tx,
+          );
+        }
+        const fresh = await tx.workspaceActivityEvent.findUnique({ where: { id }, select: { reviewedAt: true } });
+        return { status: 200 as const, reviewedAt: fresh?.reviewedAt ?? null };
+      });
+      if (result.status === 404) {
+        res.status(404).json({ error: "Event not found." });
+      } else if (result.status === 400) {
+        res.status(400).json({ error: "Only flagged events can be acknowledged." });
+      } else {
+        res.json({ id, reviewedAt: result.reviewedAt });
+      }
+    } catch (error) {
+      console.error("[WorkspaceActivity] acknowledge", error);
+      res.status(500).json({ error: "Failed to acknowledge the alert." });
     }
   },
 );

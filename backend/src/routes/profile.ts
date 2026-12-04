@@ -9,6 +9,7 @@ import fs from "fs";
 import bcrypt from "bcryptjs";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { writeAuditSafe } from "../services/audit";
+import { ipBlockGuard } from "../services/authThrottle";
 
 const router = Router();
 
@@ -54,6 +55,7 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
         internationalAccess: true,
         avatarUrl: true,
         mfaEnabled: true,
+        mfaResetRequired: true,
         createdAt: true,
       },
     });
@@ -118,7 +120,7 @@ router.post(
 );
 
 // PATCH /api/profile/password — change password
-router.patch("/password", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+router.patch("/password", ipBlockGuard, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const { currentPassword, newPassword } = req.body;
   if (!currentPassword || !newPassword) {
     res.status(400).json({ error: "Current and new password are required." });

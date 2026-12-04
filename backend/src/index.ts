@@ -25,6 +25,10 @@ import contentRoutes from "./routes/content";
 import apiKeysRoutes from "./routes/apiKeys";
 import externalAuditRoutes from "./routes/externalAudit";
 import docsRoutes from "./routes/docs";
+import homeRoutes from "./routes/home";
+import authBlocksRoutes from "./routes/authBlocks";
+import { encryptLegacyMfaSecrets } from "./services/mfaCrypto";
+import { sweepAuthThrottle } from "./services/authThrottle";
 import { checkApiKeyExpiry, EXTERNAL_API_ENABLED } from "./services/apiKeys";
 import { seedContent } from "./services/content";
 import { notifyAdmins } from "./services/notifications";
@@ -110,6 +114,8 @@ app.use("/api/integrations", integrationsRoutes);
 app.use("/api/content", contentRoutes);
 app.use("/api/api-keys", apiKeysRoutes);
 app.use("/api/docs", docsRoutes);
+app.use("/api/home", homeRoutes);
+app.use("/api/auth-blocks", authBlocksRoutes);
 // Service-key API for OrkaSecurity (Phase 4c). After requireCsrf (so non-GET
 // methods are already 403) and before the /api catch-all router.
 app.use("/api/external/v1/audit", externalAuditRoutes);
@@ -222,6 +228,16 @@ app.listen(PORT, async () => {
   // backfills Phase 4 acceptances (see services/content.ts).
   await seedContent().catch((error) =>
     console.error("[Startup] Content seeding failed:", error),
+  );
+  // Idempotent: encrypts MFA secrets stored before encryption at rest
+  // existed (no-op once none are left). See services/mfaCrypto.ts.
+  await encryptLegacyMfaSecrets()
+    .then((n) => n > 0 && console.log(`[Startup] Encrypted ${n} legacy MFA secret row(s).`))
+    .catch((error) => console.error("[Startup] MFA secret encryption failed:", error));
+  // Hourly: expired TOTP replay rows and stale failure counters.
+  setInterval(
+    () => sweepAuthThrottle().catch((error) => console.error("[Cron] Auth throttle sweep failed:", error)),
+    60 * 60 * 1000,
   );
 
   // Run cron checks on startup

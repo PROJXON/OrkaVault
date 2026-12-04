@@ -1,9 +1,38 @@
 import React, { useState, useEffect, useMemo } from "react";
 import api from "../lib/api";
 import { format } from "date-fns";
+import {
+  Btn,
+  ChipIcon,
+  Empty,
+  ErrorState,
+  Field,
+  FilterBar,
+  Head,
+  Icon,
+  IconBtn,
+  SearchBox,
+  Skeleton,
+  Status,
+  Table,
+  TabPanel,
+  Tabs,
+  Tag,
+  usePop,
+} from "../components/kit";
+import { refreshNavBadges } from "../lib/navBadges";
+
+/*
+ * Workspace activity (Phase 10, ADMIN). Tabs with icons: Events, Connected
+ * apps, Devices, Recovery. Each tab has its own filter bar and card. Same
+ * calls as before (Connected apps still syncs every account on load). Per-row
+ * Refresh is an icon button with data-tip. The "likely device" on a login is
+ * the backend's guess (inferLikelyDevice: the closest device sync time), so
+ * it stays labelled as inferred with its time gap (UX §10 trust).
+ */
 
 const formatEventType = (eventType) => {
-  if (!eventType) return "-";
+  if (!eventType) return "–";
   return eventType
     .split("_")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
@@ -11,25 +40,20 @@ const formatEventType = (eventType) => {
 };
 
 // Google doesn't always supply a human-readable app_name for a grant (e.g.
-// unverified/internal OAuth clients) — in that case the backend falls back
-// to the raw client_id, which looks like "123-abc.apps.googleusercontent.com".
-// Show that as a labeled, shortened value instead of the raw string so it
-// doesn't read as unlabeled garbage.
+// unverified/internal OAuth clients); the backend then falls back to the raw
+// client_id ("123-abc.apps.googleusercontent.com"). Show it labelled and short.
 const isRawClientId = (appName) => !!appName && /\.apps\.googleusercontent\.com$/.test(appName);
 const formatAppName = (appName) => {
-  if (!appName) return "-";
+  if (!appName) return null;
   if (!isRawClientId(appName)) return appName;
   const idPart = appName.split(".")[0];
   const shortId = idPart.length > 12 ? `${idPart.slice(0, 12)}…` : idPart;
   return `Unverified app (${shortId})`;
 };
 
-// deviceType values from the Cloud Identity Devices API (WorkspaceDevice —
-// a per-user device inventory synced separately from the Activity Log; see
-// the Devices tab below). Google's Reports API login events have no
-// per-event device field at all — the "Likely Device" shown on login rows
-// further down is a backend-computed guess (inferLikelyDevice(), closest
-// WorkspaceDevice.lastSyncTime), not real per-event data from Google.
+// deviceType values from the Cloud Identity Devices API (WorkspaceDevice, a
+// per-user inventory synced separately from the Activity Log). Google's
+// Reports API login events have no per-event device field at all.
 const DEVICE_TYPE_LABELS = {
   WINDOWS: "Windows",
   MAC_OS: "Mac",
@@ -40,28 +64,21 @@ const DEVICE_TYPE_LABELS = {
   GOOGLE_SYNC: "Google Sync",
   DEVICE_TYPE_UNSPECIFIED: "Unknown",
 };
-const formatDeviceType = (deviceType) => {
-  if (!deviceType) return "-";
-  return DEVICE_TYPE_LABELS[deviceType] || deviceType;
+const formatDeviceType = (deviceType) => (deviceType ? DEVICE_TYPE_LABELS[deviceType] || deviceType : "–");
+
+const MANAGEMENT_STATE = {
+  APPROVED: ["Approved", "success"],
+  BLOCKED: ["Blocked", "error"],
+  PENDING: ["Pending approval", "warning"],
+  UNPROVISIONED: ["Unprovisioned", "neutral"],
+  WIPING: ["Wiping", "warning"],
+  WIPED: ["Wiped", "neutral"],
 };
 
-const MANAGEMENT_STATE_LABELS = {
-  APPROVED: "Approved",
-  BLOCKED: "Blocked",
-  PENDING: "Pending approval",
-  UNPROVISIONED: "Unprovisioned",
-  WIPING: "Wiping",
-  WIPED: "Wiped",
-};
-const formatManagementState = (state) => {
-  if (!state) return "-";
-  return MANAGEMENT_STATE_LABELS[state] || state;
-};
-
-// regionCode/subdivisionCode come from Google's networkInfo — approximate
+// regionCode/subdivisionCode come from Google's networkInfo: approximate
 // (IP-derived), only present when Google resolves it for that event.
 const formatLocation = (regionCode, subdivisionCode) => {
-  if (!regionCode) return "-";
+  if (!regionCode) return null;
   return subdivisionCode ? `${subdivisionCode}, ${regionCode}` : regionCode;
 };
 
@@ -74,33 +91,51 @@ const formatGap = (gapMs) => {
   return `${Math.round(hours / 24)}d`;
 };
 
-// inferredDevice is a backend-computed guess (services/googleWorkspace.ts's
-// inferLikelyDevice()) — the closest WorkspaceDevice.lastSyncTime for this
-// user, not real per-event data from Google. Always show the gap alongside
-// the guess so it reads as "closest available, N apart" rather than a
-// confirmed fact.
-const formatInferredDevice = (inferredDevice) => {
-  if (!inferredDevice) return "-";
-  const parts = [formatDeviceType(inferredDevice.deviceType)];
-  if (inferredDevice.model) parts.push(inferredDevice.model);
-  if (inferredDevice.osVersion) parts.push(inferredDevice.osVersion);
-  return `${parts.join(" · ")} (±${formatGap(inferredDevice.gapMs)}, inferred)`;
-};
+const INFERRED_TIP =
+  "Best-effort guess: the closest Endpoint Verification sync time for this user's devices. Not confirmed by Google. Logins only, since token grants often come from a third-party app's own server.";
+
+function InferredDevice({ device }) {
+  if (!device) return <span className="ov-sub">–</span>;
+  const parts = [formatDeviceType(device.deviceType)];
+  if (device.model) parts.push(device.model);
+  if (device.osVersion) parts.push(device.osVersion);
+  return (
+    <span data-tip={INFERRED_TIP}>
+      {parts.join(" · ")}
+      <span className="ov-cell-sub">Inferred, ±{formatGap(device.gapMs)}</span>
+    </span>
+  );
+}
+
+const fmt = (d) => format(new Date(d), "MMM d, yyyy, h:mm a");
+
+/* ── Events ───────────────────────────────────────────────────────────── */
 
 function ActivityLogTab() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filterEventType, setFilterEventType] = useState("");
   const [filterUser, setFilterUser] = useState("");
   const [filterFlagged, setFilterFlagged] = useState("");
+  // Phase 9: flagged events nobody has acknowledged yet (all of them, not
+  // just the 200 loaded below: they decide the admin's weekly loop step).
+  const [openCount, setOpenCount] = useState(0);
+  const [acking, setAcking] = useState(null); // event id, or "all"
+  const pop = usePop();
 
   const fetchEvents = async () => {
+    setLoadError(false);
     try {
-      const { data } = await api.get("/workspace-activity?limit=200");
+      const [{ data }, open] = await Promise.all([
+        api.get("/workspace-activity?limit=200"),
+        api.get("/workspace-activity?flagged=true&reviewed=false&limit=500"),
+      ]);
       setEvents(data);
-    } catch (e) {
-      console.error("Failed to load workspace activity");
+      setOpenCount(open.data.length);
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -117,460 +152,422 @@ function ActivityLogTab() {
     fetchEvents();
   };
 
-  const uniqueEventTypes = useMemo(
-    () => [...new Set(events.map((e) => e.eventType).filter(Boolean))],
-    [events],
-  );
-  const uniqueUsers = useMemo(
-    () => [...new Set(events.map((e) => e.userEmail).filter(Boolean))],
-    [events],
+  const acknowledge = async (event) => {
+    setAcking(event.id);
+    try {
+      const { data } = await api.post(`/workspace-activity/${event.id}/acknowledge`);
+      setEvents((list) => list.map((e) => (e.id === event.id ? { ...e, reviewedAt: data.reviewedAt } : e)));
+      if (!event.reviewedAt) setOpenCount((n) => Math.max(0, n - 1));
+      pop("Acknowledged");
+      refreshNavBadges(); // the sidebar's weekly ring re-checks
+    } catch (err) {
+      pop(err.response?.data?.error || "Couldn't acknowledge the alert", { kind: "failed" });
+    } finally {
+      setAcking(null);
+    }
+  };
+
+  // Not destructive (nothing is deleted; the audit log records who did it),
+  // so no Confirm (R11: confirms are for destructive actions only).
+  const acknowledgeAll = async () => {
+    setAcking("all");
+    try {
+      const { data } = await api.post("/workspace-activity/acknowledge-all");
+      pop(`Acknowledged ${data.acknowledged}`);
+      refreshNavBadges();
+      await fetchEvents();
+    } catch (err) {
+      pop(err.response?.data?.error || "Couldn't acknowledge the alerts", { kind: "failed" });
+    } finally {
+      setAcking(null);
+    }
+  };
+
+  const uniqueEventTypes = useMemo(() => [...new Set(events.map((e) => e.eventType).filter(Boolean))].sort(), [events]);
+  const uniqueUsers = useMemo(() => [...new Set(events.map((e) => e.userEmail).filter(Boolean))].sort(), [events]);
+
+  const filteredEvents = useMemo(
+    () =>
+      events.filter((e) => {
+        if (filterEventType && e.eventType !== filterEventType) return false;
+        if (filterUser && e.userEmail !== filterUser) return false;
+        if (filterFlagged === "open") return e.flagged && !e.reviewedAt;
+        if (filterFlagged) return String(!!e.flagged) === filterFlagged;
+        return true;
+      }),
+    [events, filterEventType, filterUser, filterFlagged],
   );
 
-  const filteredEvents = useMemo(() => {
-    return events.filter((e) => {
-      let match = true;
-      if (filterEventType && e.eventType !== filterEventType) match = false;
-      if (filterUser && e.userEmail !== filterUser) match = false;
-      if (filterFlagged && String(e.flagged) !== filterFlagged) match = false;
-      return match;
-    });
-  }, [events, filterEventType, filterUser, filterFlagged]);
+  const anyFilter = filterEventType || filterUser || filterFlagged;
+  const clear = () => {
+    setFilterEventType("");
+    setFilterUser("");
+    setFilterFlagged("");
+  };
+
+  const cols = [
+    {
+      key: "occurredAt",
+      label: "When",
+      sortValue: (e) => new Date(e.occurredAt).getTime(),
+      render: (e) => <span data-tip={new Date(e.occurredAt).toLocaleString()}>{fmt(e.occurredAt)}</span>,
+    },
+    {
+      key: "eventType",
+      label: "Event",
+      render: (e) => {
+        const app = formatAppName(e.appName);
+        return (
+          <span>
+            <Tag icon={e.flagged ? "ui.flag" : undefined} tone={e.flagged ? "warning" : "neutral"}>
+              {formatEventType(e.eventType)}
+            </Tag>
+            {app && (
+              <span className="ov-cell-sub" data-tip={isRawClientId(e.appName) ? e.appName : undefined}>
+                {app}
+              </span>
+            )}
+          </span>
+        );
+      },
+    },
+    {
+      key: "userEmail",
+      label: "User",
+      render: (e) => {
+        const where = [formatLocation(e.regionCode, e.subdivisionCode), e.ipAddress].filter(Boolean).join(" · ");
+        return (
+          <span>
+            <span className="ov-cell-main">{e.userEmail}</span>
+            {where && <span className="ov-cell-sub ov-mono">{where}</span>}
+          </span>
+        );
+      },
+    },
+    {
+      key: "inferredDevice",
+      label: "Likely device",
+      sortable: false,
+      render: (e) => <InferredDevice device={e.inferredDevice} />,
+    },
+    {
+      key: "review",
+      label: "Review",
+      sortable: false,
+      num: true,
+      render: (e) =>
+        !e.flagged ? null : e.reviewedAt ? (
+          <Status kind="done" label={`Acknowledged ${format(new Date(e.reviewedAt), "MMM d, h:mm a")}`} iconOnly />
+        ) : (
+          <Btn size="sm" kind="tonal" icon="status.check" loading={acking === e.id} onClick={() => acknowledge(e)}>
+            Acknowledge
+          </Btn>
+        ),
+    },
+  ];
 
   return (
     <>
-      <div className="mt-2 mb-6 flex items-start justify-between gap-4">
-        <p className="text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-          Google Workspace logins and OAuth app grants ingested for your organization.
-          New activity is pulled from Google every 30 minutes — use Refresh to check for
-          anything ingested since this page loaded.
-        </p>
-        <button
-          onClick={handleRefresh}
-          disabled={refreshing}
-          className="shrink-0 text-xs text-brand-blue hover:underline disabled:opacity-50 whitespace-nowrap"
-        >
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </button>
-      </div>
+      <FilterBar
+        pills={
+          <>
+            <Field
+              type="select"
+              aria-label="Event type"
+              placeholder="All event types"
+              options={uniqueEventTypes.map((t) => ({ value: t, label: formatEventType(t) }))}
+              value={filterEventType}
+              onChange={(e) => setFilterEventType(e.target.value)}
+            />
+            <Field
+              type="select"
+              aria-label="User"
+              placeholder="All users"
+              options={uniqueUsers}
+              value={filterUser}
+              onChange={(e) => setFilterUser(e.target.value)}
+            />
+          </>
+        }
+        seg={{
+          label: "Flagged",
+          value: filterFlagged,
+          onChange: setFilterFlagged,
+          items: [
+            { value: "", label: "All" },
+            { value: "open", label: "To review" },
+            { value: "true", label: "Flagged" },
+            { value: "false", label: "Unflagged" },
+          ],
+        }}
+        actions={
+          <IconBtn
+            icon="ui.sync"
+            label="Check for new activity"
+            tip="Refresh (Google is polled every 30 min)"
+            disabled={refreshing}
+            aria-busy={refreshing || undefined}
+            onClick={handleRefresh}
+          />
+        }
+      />
 
-      <div className="mb-6 flex flex-wrap gap-4 bg-white dark:bg-[var(--bg-surface)] p-4 shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Event Type</label>
-          <select
-            value={filterEventType}
-            onChange={(e) => setFilterEventType(e.target.value)}
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          >
-            <option value="">All Types</option>
-            {uniqueEventTypes.map((type) => (
-              <option key={type} value={type}>{formatEventType(type)}</option>
-            ))}
-          </select>
-        </div>
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">User</label>
-          <select
-            value={filterUser}
-            onChange={(e) => setFilterUser(e.target.value)}
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          >
-            <option value="">All Users</option>
-            {uniqueUsers.map((user) => (
-              <option key={user} value={user}>{user}</option>
-            ))}
-          </select>
-        </div>
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Flagged</label>
-          <select
-            value={filterFlagged}
-            onChange={(e) => setFilterFlagged(e.target.value)}
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          >
-            <option value="">All</option>
-            <option value="true">Flagged only</option>
-            <option value="false">Unflagged only</option>
-          </select>
-        </div>
-        <div className="flex items-end">
-          <button
-            onClick={() => { setFilterEventType(""); setFilterUser(""); setFilterFlagged(""); }}
-            className="px-4 py-2 border border-gray-300 dark:border-[var(--border-default)] shadow-xs text-sm font-medium rounded-md text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden whitespace-nowrap"
-          >
-            Clear Filters
-          </button>
-        </div>
-      </div>
-
-      {/* Tile layout at every breakpoint — a table here kept forcing
-          horizontal scroll once more columns were added (nowrap-ish
-          columns add up wider than most viewports), so this is cards
-          only, no table fallback. */}
-      <div className="row-cards">
+      <section className="ok-card">
+        <Head
+          icon="ui.activity"
+          tone="brand"
+          title="Events"
+          tools={
+            openCount > 0 ? (
+              <>
+                <Status kind="attention" label={`${openCount >= 500 ? "500+" : openCount} to review`} />
+                <Btn size="sm" kind="text" onClick={() => setFilterFlagged("open")}>
+                  Show them
+                </Btn>
+                <Btn size="sm" kind="tonal" icon="status.check" loading={acking === "all"} onClick={acknowledgeAll}>
+                  Acknowledge all
+                </Btn>
+              </>
+            ) : null
+          }
+        />
         {loading ? (
-          <div className="text-sm text-center py-6 text-muted">Loading...</div>
-        ) : filteredEvents.length === 0 ? (
-          <div className="text-sm text-center py-6 text-muted">No workspace activity found matching filters</div>
+          <Skeleton kind="row" n={8} />
+        ) : loadError ? (
+          <ErrorState text="Couldn't load Workspace activity." onRetry={fetchEvents} />
         ) : (
-          filteredEvents.map((event) => (
-            <div key={event.id} className="row-card">
-              <div className="row-card-title">
-                <span className="badge-pill font-mono">{formatEventType(event.eventType)}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Timestamp</span>
-                <span className="rcf-value" title={new Date(event.occurredAt).toLocaleString()}>
-                  {format(new Date(event.occurredAt), "MMM d, yyyy, h:mm a")}
-                </span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">User</span>
-                <span className="rcf-value">{event.userEmail}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">App</span>
-                <span className="rcf-value" title={isRawClientId(event.appName) ? event.appName : undefined}>
-                  {formatAppName(event.appName)}
-                </span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">IP Address</span>
-                <span className="rcf-value font-mono">{event.ipAddress || "-"}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Location</span>
-                <span className="rcf-value">{formatLocation(event.regionCode, event.subdivisionCode)}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Likely Device</span>
-                <span
-                  className="rcf-value"
-                  title="Best-effort guess: closest Endpoint Verification sync time for this user's devices. Not confirmed by Google — logins only, since token grants often come from a third-party app's own server."
-                >
-                  {formatInferredDevice(event.inferredDevice)}
-                </span>
-              </div>
-            </div>
-          ))
+          <Table
+            caption="Google Workspace events, newest first"
+            cols={cols}
+            rows={filteredEvents}
+            n={50}
+            empty={
+              <Empty
+                icon={anyFilter ? "ui.filter" : "ui.activity"}
+                text={anyFilter ? "No events match these filters." : "No Workspace activity yet."}
+                action={anyFilter ? { label: "Clear filters", icon: "ui.close", onClick: clear } : undefined}
+              />
+            }
+          />
         )}
-      </div>
+      </section>
     </>
   );
 }
 
-function ConnectedAppRow({ app }) {
+/* ── Shared: per-account expandable rows (Connected apps, Devices) ───── */
+
+function AccountRows({ users, countKey, noun, expanded, onToggle, onRefresh, syncing, renderDetail }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? users : users.slice(0, 50);
   return (
-    <div className="py-2 border-t border-gray-100 dark:border-[var(--border-subtle)] first:border-t-0">
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] min-w-0 break-words">
-          {app.appName || app.clientId}
-        </span>
-        {app.nativeApp && (
-          <span className="shrink-0 bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)] px-2 py-0.5 rounded-sm text-xs font-medium">
-            Native
-          </span>
-        )}
-      </div>
-      <div
-        className="mt-1 text-xs text-gray-500 dark:text-[var(--text-tertiary)]"
-        title={(app.scopes || []).join(", ")}
-      >
-        {(app.scopes || []).join(", ") || "No scopes reported"}
-      </div>
-      <div className="mt-1 text-xs text-gray-400 dark:text-[var(--text-tertiary)]">
-        Last synced {format(new Date(app.lastSeenAt), "MMM d, yyyy, h:mm a")}
-      </div>
-    </div>
+    <>
+      <ul className="ov-coll">
+        {shown.map((u) => {
+          const open = expanded === u.userEmail;
+          const n = u[countKey] ?? 0;
+          return (
+            <li key={u.userEmail}>
+              <div className="ov-coll-row ov-wa-row">
+                <button
+                  type="button"
+                  className="ov-coll-toggle"
+                  aria-expanded={open}
+                  aria-controls={`wa-${u.userEmail}`}
+                  onClick={() => onToggle(u.userEmail)}
+                >
+                  <Icon name="ui.chev-right" size={16} className="ov-chev" />
+                  <span className="ov-cell-main ok-ell">{u.userEmail}</span>
+                </button>
+                <span className="ov-coll-n ok-num">
+                  {n} <span className="ov-sub">{n === 1 ? noun : `${noun}s`}</span>
+                </span>
+                <span className="ov-row-actions">
+                  <IconBtn
+                    icon="ui.sync"
+                    size="sm"
+                    label={`Refresh ${u.userEmail}`}
+                    tip="Refresh from Google"
+                    disabled={syncing === u.userEmail}
+                    aria-busy={syncing === u.userEmail || undefined}
+                    onClick={() => onRefresh(u.userEmail)}
+                  />
+                </span>
+              </div>
+              {open && (
+                <div id={`wa-${u.userEmail}`} className="ov-wa-detail">
+                  {renderDetail(u.userEmail)}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {!all && users.length > 50 && (
+        <Btn kind="text" size="sm" className="ok-showall" onClick={() => setAll(true)}>
+          Show all {users.length}
+        </Btn>
+      )}
+    </>
   );
 }
+
+function DetailState({ syncing, error, onRetry, emptyText, children }) {
+  if (syncing) return <Skeleton kind="row" n={2} />;
+  if (error) return <ErrorState text={error} onRetry={onRetry} />;
+  if (!React.Children.count(children)) return <p className="ov-sub">{emptyText}</p>;
+  return children;
+}
+
+/* ── Connected apps ───────────────────────────────────────────────────── */
 
 function ConnectedAppsTab() {
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [expandedUser, setExpandedUser] = useState(null);
   const [appsByUser, setAppsByUser] = useState({});
   const [syncingUser, setSyncingUser] = useState(null);
   const [errorByUser, setErrorByUser] = useState({});
 
-  useEffect(() => {
-    const syncAllAndLoad = async () => {
-      try {
-        // Sync every account once on load so counts are accurate right
-        // away (slower than a plain list, but means expanding any
-        // account afterward is instant — no per-click network call).
-        const { data: allApps } = await api.post("/workspace-activity/connected-apps/sync");
-        const grouped = {};
-        for (const app of allApps) {
-          (grouped[app.userEmail] = grouped[app.userEmail] || []).push(app);
-        }
-        setAppsByUser(grouped);
+  const syncAllAndLoad = async () => {
+    setLoadError(false);
+    setUsersLoading(true);
+    try {
+      // Sync every account once on load so counts are right away accurate
+      // (slower than a plain list, but expanding any account is then instant).
+      const { data: allApps } = await api.post("/workspace-activity/connected-apps/sync");
+      const grouped = {};
+      for (const app of allApps) (grouped[app.userEmail] = grouped[app.userEmail] || []).push(app);
+      setAppsByUser(grouped);
+      const { data: userList } = await api.get("/workspace-activity/connected-apps/users");
+      setUsers(userList);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setUsersLoading(false);
+    }
+  };
 
-        const { data: userList } = await api.get("/workspace-activity/connected-apps/users");
-        setUsers(userList);
-      } catch (e) {
-        console.error("Failed to sync Workspace connected apps");
-      } finally {
-        setUsersLoading(false);
-      }
-    };
+  useEffect(() => {
     syncAllAndLoad();
   }, []);
 
   const filteredUsers = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter((u) => u.userEmail.toLowerCase().includes(q));
+    return q ? users.filter((u) => u.userEmail.toLowerCase().includes(q)) : users;
   }, [users, filterText]);
 
   const syncUser = async (userEmail) => {
     setSyncingUser(userEmail);
     setErrorByUser((prev) => ({ ...prev, [userEmail]: null }));
     try {
-      const { data } = await api.post(
-        `/workspace-activity/connected-apps/sync/${encodeURIComponent(userEmail)}`,
-      );
+      const { data } = await api.post(`/workspace-activity/connected-apps/sync/${encodeURIComponent(userEmail)}`);
       setAppsByUser((prev) => ({ ...prev, [userEmail]: data }));
-      setUsers((prev) =>
-        prev.map((u) => (u.userEmail === userEmail ? { ...u, appCount: data.length } : u)),
-      );
-    } catch (e) {
+      setUsers((prev) => prev.map((u) => (u.userEmail === userEmail ? { ...u, appCount: data.length } : u)));
+    } catch {
       setErrorByUser((prev) => ({ ...prev, [userEmail]: "Failed to sync this account." }));
     } finally {
       setSyncingUser(null);
     }
   };
 
-  const toggleUser = (userEmail) => {
-    // Apps for every account were already fetched by the initial sync
-    // above, so expanding just toggles — no network call needed unless
-    // the admin explicitly clicks "Refresh" inside the expanded view.
-    setExpandedUser((prev) => (prev === userEmail ? null : userEmail));
-  };
-
-  const renderDetail = (userEmail) => {
-    if (syncingUser === userEmail) {
-      return (
-        <div className="text-sm text-center py-4 text-gray-500 dark:text-[var(--text-tertiary)]">
-          Syncing...
+  const renderDetail = (userEmail) => (
+    <DetailState
+      syncing={syncingUser === userEmail}
+      error={errorByUser[userEmail]}
+      onRetry={() => syncUser(userEmail)}
+      emptyText="No connected apps."
+    >
+      {(appsByUser[userEmail] || []).map((app) => (
+        <div key={app.id} className="ok-mini ov-wa-item">
+          <ChipIcon icon="object.connector" tone="brand" />
+          <span className="ok-grow ov-mini-txt">
+            <span className="ov-cell-main ov-cell-wrap">{app.appName || app.clientId}</span>
+            <span className="ov-sub ov-cell-wrap" data-tip={(app.scopes || []).join(", ") || undefined}>
+              {(app.scopes || []).join(", ") || "No scopes reported"}
+            </span>
+          </span>
+          <span className="end">
+            {app.nativeApp && <Tag>Native</Tag>}
+            <span className="ov-sub ok-nowrap">Synced {fmt(app.lastSeenAt)}</span>
+          </span>
         </div>
-      );
-    }
-    if (errorByUser[userEmail]) {
-      return (
-        <div className="text-sm text-center py-4 text-brand-red">
-          {errorByUser[userEmail]}{" "}
-          <button onClick={() => syncUser(userEmail)} className="underline">
-            Retry
-          </button>
-        </div>
-      );
-    }
-    const apps = appsByUser[userEmail] || [];
-    if (apps.length === 0) {
-      return (
-        <div className="text-sm text-center py-4 text-gray-500 dark:text-[var(--text-tertiary)]">
-          No connected apps
-        </div>
-      );
-    }
-    return (
-      <div>
-        <div className="flex justify-end mb-1">
-          <button
-            onClick={() => syncUser(userEmail)}
-            className="text-xs text-brand-blue hover:underline"
-          >
-            Refresh
-          </button>
-        </div>
-        {apps.map((app) => (
-          <ConnectedAppRow key={app.id} app={app} />
-        ))}
-      </div>
-    );
-  };
+      ))}
+    </DetailState>
+  );
 
   return (
     <>
-      <p className="mt-2 mb-6 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-        Every active Workspace account and its currently connected third-party apps.
-      </p>
-
-      <div className="mb-6 flex flex-wrap gap-4 bg-white dark:bg-[var(--bg-surface)] p-4 shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="flex-1 min-w-[200px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Search Accounts</label>
-          <input
-            type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Filter by email..."
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          />
-        </div>
-        <div className="flex items-end">
-          <button
-            onClick={() => setFilterText("")}
-            className="px-4 py-2 border border-gray-300 dark:border-[var(--border-default)] shadow-xs text-sm font-medium rounded-md text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden whitespace-nowrap"
-          >
-            Clear
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile: one card per account, expands in place on tap */}
-      <div className="row-cards md:hidden">
+      <FilterBar pills={<SearchBox placeholder="Search accounts" value={filterText} onChange={setFilterText} />} />
+      <section className="ok-card">
+        <Head icon="object.connector" tone="brand" title="Connected apps" tools={<span className="ov-sub ok-num">{filteredUsers.length}</span>} />
         {usersLoading ? (
-          <div className="text-sm text-center py-6 text-muted">Syncing all accounts...</div>
+          <Skeleton kind="row" n={6} />
+        ) : loadError ? (
+          <ErrorState text="Couldn't sync connected apps from Google." onRetry={syncAllAndLoad} />
         ) : filteredUsers.length === 0 ? (
-          <div className="text-sm text-center py-6 text-muted">No accounts found matching filters</div>
+          <Empty icon={filterText ? "ui.filter" : "object.connector"} text={filterText ? "No accounts match." : "No Workspace accounts yet."} />
         ) : (
-          filteredUsers.map((u) => (
-            <div key={u.userEmail} className="row-card">
-              <button type="button" onClick={() => toggleUser(u.userEmail)} className="w-full text-left">
-                <div className="row-card-title">
-                  <span className="badge-pill font-mono">{u.userEmail}</span>
-                  <span className="bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)] px-2 py-1 rounded-sm text-xs font-medium">
-                    {u.appCount} app{u.appCount === 1 ? "" : "s"}
-                  </span>
-                </div>
-              </button>
-              {expandedUser === u.userEmail && <div className="mt-2">{renderDetail(u.userEmail)}</div>}
-            </div>
-          ))
+          <AccountRows
+            users={filteredUsers}
+            countKey="appCount"
+            noun="app"
+            expanded={expandedUser}
+            onToggle={(email) => setExpandedUser((prev) => (prev === email ? null : email))}
+            onRefresh={syncUser}
+            syncing={syncingUser}
+            renderDetail={renderDetail}
+          />
         )}
-      </div>
-
-      <div className="hidden md:block bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="overflow-x-auto custom-scrollbar">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-          <thead className="bg-gray-50 dark:bg-[var(--bg-canvas)]">
-            <tr>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                User
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Known Apps
-              </th>
-            </tr>
-          </thead>
-          <tbody className="bg-white dark:bg-[var(--bg-surface)] divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-            {usersLoading ? (
-              <tr>
-                <td colSpan="2" className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                  Syncing all accounts...
-                </td>
-              </tr>
-            ) : filteredUsers.length === 0 ? (
-              <tr>
-                <td colSpan="2" className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                  No accounts found matching filters
-                </td>
-              </tr>
-            ) : (
-              filteredUsers.map((u) => (
-                <React.Fragment key={u.userEmail}>
-                  <tr
-                    onClick={() => toggleUser(u.userEmail)}
-                    className="cursor-pointer hover:bg-gray-50 dark:bg-[var(--bg-canvas)]"
-                  >
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-[var(--text-primary)]">
-                      <span
-                        className="mr-2 inline-block transition-transform"
-                        style={{ transform: expandedUser === u.userEmail ? "rotate(90deg)" : "none" }}
-                      >
-                        &rsaquo;
-                      </span>
-                      {u.userEmail}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className="bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)] px-2 py-1 rounded-sm text-xs font-medium">
-                        {u.appCount} app{u.appCount === 1 ? "" : "s"}
-                      </span>
-                    </td>
-                  </tr>
-                  {expandedUser === u.userEmail && (
-                    <tr>
-                      <td colSpan="2" className="px-6 py-4 bg-gray-50 dark:bg-[var(--bg-canvas)]">
-                        {renderDetail(u.userEmail)}
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))
-            )}
-          </tbody>
-        </table>
-        </div>
-      </div>
+      </section>
     </>
   );
 }
 
-function DeviceRow({ device }) {
-  return (
-    <div className="py-2 border-t border-gray-100 dark:border-[var(--border-subtle)] first:border-t-0">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)]">
-          {formatDeviceType(device.deviceType)}
-        </span>
-        <span className="bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)] px-2 py-0.5 rounded-sm text-xs font-medium">
-          {formatManagementState(device.managementState)}
-        </span>
-      </div>
-      <div className="mt-1 text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-        {device.model || "Unknown model"}{device.osVersion ? ` — ${device.osVersion}` : ""}
-      </div>
-      <div className="mt-1 text-xs text-gray-400 dark:text-[var(--text-tertiary)]">
-        {device.lastSyncTime
-          ? `Last synced ${format(new Date(device.lastSyncTime), "MMM d, yyyy, h:mm a")}`
-          : "Last synced -"}
-      </div>
-    </div>
-  );
-}
+/* ── Devices ──────────────────────────────────────────────────────────── */
 
 function DevicesTab() {
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [expandedUser, setExpandedUser] = useState(null);
   const [devicesByUser, setDevicesByUser] = useState({});
   const [syncingUser, setSyncingUser] = useState(null);
   const [errorByUser, setErrorByUser] = useState({});
 
+  const loadUsers = async () => {
+    setLoadError(false);
+    setUsersLoading(true);
+    try {
+      const { data } = await api.get("/workspace-activity/devices/users");
+      setUsers(data);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setUsersLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const loadUsers = async () => {
-      try {
-        const { data } = await api.get("/workspace-activity/devices/users");
-        setUsers(data);
-      } catch (e) {
-        console.error("Failed to load Workspace accounts");
-      } finally {
-        setUsersLoading(false);
-      }
-    };
     loadUsers();
   }, []);
 
   const filteredUsers = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter((u) => u.userEmail.toLowerCase().includes(q));
+    return q ? users.filter((u) => u.userEmail.toLowerCase().includes(q)) : users;
   }, [users, filterText]);
 
   const syncUser = async (userEmail) => {
     setSyncingUser(userEmail);
     setErrorByUser((prev) => ({ ...prev, [userEmail]: null }));
     try {
-      const { data } = await api.post(
-        `/workspace-activity/devices/sync/${encodeURIComponent(userEmail)}`,
-      );
+      const { data } = await api.post(`/workspace-activity/devices/sync/${encodeURIComponent(userEmail)}`);
       setDevicesByUser((prev) => ({ ...prev, [userEmail]: data }));
-      setUsers((prev) =>
-        prev.map((u) => (u.userEmail === userEmail ? { ...u, deviceCount: data.length } : u)),
-      );
-    } catch (e) {
+      setUsers((prev) => prev.map((u) => (u.userEmail === userEmail ? { ...u, deviceCount: data.length } : u)));
+    } catch {
       setErrorByUser((prev) => ({ ...prev, [userEmail]: "Failed to sync this account." }));
     } finally {
       setSyncingUser(null);
@@ -580,122 +577,90 @@ function DevicesTab() {
   const toggleUser = (userEmail) => {
     const collapsing = expandedUser === userEmail;
     setExpandedUser(collapsing ? null : userEmail);
-    // Only sync the first time an account is expanded this session — a
-    // per-account Cloud Identity query, not the slow full-org sweep.
-    // Re-expanding afterward is instant; use the account's own "Refresh"
-    // to force a re-sync.
+    // Sync only the first time an account opens this session (a per-account
+    // Cloud Identity query, not the slow org sweep); Refresh forces it.
     if (!collapsing && !devicesByUser[userEmail]) syncUser(userEmail);
   };
 
-  const renderDetail = (userEmail) => {
-    if (syncingUser === userEmail) {
-      return (
-        <div className="text-sm text-center py-4 text-gray-500 dark:text-[var(--text-tertiary)]">
-          Syncing...
-        </div>
-      );
-    }
-    if (errorByUser[userEmail]) {
-      return (
-        <div className="text-sm text-center py-4 text-brand-red">
-          {errorByUser[userEmail]}{" "}
-          <button onClick={() => syncUser(userEmail)} className="underline">
-            Retry
-          </button>
-        </div>
-      );
-    }
-    const devices = devicesByUser[userEmail] || [];
-    if (devices.length === 0) {
-      return (
-        <div className="text-sm text-center py-4 text-gray-500 dark:text-[var(--text-tertiary)]">
-          No devices found
-        </div>
-      );
-    }
-    return (
-      <div>
-        <div className="flex justify-end mb-1">
-          <button
-            onClick={() => syncUser(userEmail)}
-            className="text-xs text-brand-blue hover:underline"
-          >
-            Refresh
-          </button>
-        </div>
-        {devices.map((device) => (
-          <DeviceRow key={device.id} device={device} />
-        ))}
-      </div>
-    );
-  };
+  const renderDetail = (userEmail) => (
+    <DetailState
+      syncing={syncingUser === userEmail}
+      error={errorByUser[userEmail]}
+      onRetry={() => syncUser(userEmail)}
+      emptyText="No devices found."
+    >
+      {(devicesByUser[userEmail] || []).map((device) => {
+        const [stateLabel, stateTone] = MANAGEMENT_STATE[device.managementState] || [device.managementState || "–", "neutral"];
+        return (
+          <div key={device.id} className="ok-mini ov-wa-item">
+            <ChipIcon icon="ui.phone-screen" tone="neutral" />
+            <span className="ok-grow ov-mini-txt">
+              <span className="ov-cell-main">{formatDeviceType(device.deviceType)}</span>
+              <span className="ov-sub">
+                {device.model || "Unknown model"}
+                {device.osVersion ? ` · ${device.osVersion}` : ""}
+              </span>
+            </span>
+            <span className="end">
+              <Tag tone={stateTone}>{stateLabel}</Tag>
+              <span className="ov-sub ok-nowrap">{device.lastSyncTime ? `Synced ${fmt(device.lastSyncTime)}` : "Never synced"}</span>
+            </span>
+          </div>
+        );
+      })}
+    </DetailState>
+  );
 
   return (
     <>
-      <p className="mt-2 mb-6 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-        Devices associated with each Workspace account, synced from Google.
-      </p>
-
-      <div className="mb-6 flex flex-wrap gap-4 bg-white dark:bg-[var(--bg-surface)] p-4 shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="flex-1 min-w-[200px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Search Accounts</label>
-          <input
-            type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Filter by email..."
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          />
-        </div>
-        <div className="flex items-end">
-          <button
-            onClick={() => setFilterText("")}
-            className="px-4 py-2 border border-gray-300 dark:border-[var(--border-default)] shadow-xs text-sm font-medium rounded-md text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden whitespace-nowrap"
-          >
-            Clear
-          </button>
-        </div>
-      </div>
-
-      <div className="row-cards">
+      <FilterBar pills={<SearchBox placeholder="Search accounts" value={filterText} onChange={setFilterText} />} />
+      <section className="ok-card">
+        <Head icon="ui.phone-screen" tone="neutral" title="Devices" tools={<span className="ov-sub ok-num">{filteredUsers.length}</span>} />
         {usersLoading ? (
-          <div className="text-sm text-center py-6 text-muted">Loading...</div>
+          <Skeleton kind="row" n={6} />
+        ) : loadError ? (
+          <ErrorState text="Couldn't load Workspace accounts." onRetry={loadUsers} />
         ) : filteredUsers.length === 0 ? (
-          <div className="text-sm text-center py-6 text-muted">No accounts found matching filters</div>
+          <Empty icon={filterText ? "ui.filter" : "ui.phone-screen"} text={filterText ? "No accounts match." : "No Workspace accounts yet."} />
         ) : (
-          filteredUsers.map((u) => (
-            <div key={u.userEmail} className="row-card">
-              <button type="button" onClick={() => toggleUser(u.userEmail)} className="w-full text-left">
-                <div className="row-card-title">
-                  <span className="badge-pill font-mono">{u.userEmail}</span>
-                  <span className="bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)] px-2 py-1 rounded-sm text-xs font-medium">
-                    {u.deviceCount} device{u.deviceCount === 1 ? "" : "s"}
-                  </span>
-                </div>
-              </button>
-              {expandedUser === u.userEmail && <div className="mt-2">{renderDetail(u.userEmail)}</div>}
-            </div>
-          ))
+          <AccountRows
+            users={filteredUsers}
+            countKey="deviceCount"
+            noun="device"
+            expanded={expandedUser}
+            onToggle={toggleUser}
+            onRefresh={(email) => {
+              setExpandedUser(email);
+              syncUser(email);
+            }}
+            syncing={syncingUser}
+            renderDetail={renderDetail}
+          />
         )}
-      </div>
+      </section>
     </>
   );
 }
 
+/* ── Recovery ─────────────────────────────────────────────────────────── */
+
 function RecoveryTab() {
+  const pop = usePop();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [syncingUser, setSyncingUser] = useState(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [error, setError] = useState(null);
 
   const loadUsers = async () => {
+    setLoadError(false);
     try {
       const { data } = await api.get("/workspace-activity/recovery/users");
       setUsers(data);
-    } catch (e) {
-      setError("Failed to load Workspace accounts.");
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -720,9 +685,7 @@ function RecoveryTab() {
     setSyncingUser(userEmail);
     setError(null);
     try {
-      const { data } = await api.post(
-        `/workspace-activity/recovery/sync/${encodeURIComponent(userEmail)}`,
-      );
+      const { data } = await api.post(`/workspace-activity/recovery/sync/${encodeURIComponent(userEmail)}`);
       setUsers((prev) =>
         prev.map((u) =>
           u.userEmail === userEmail
@@ -735,8 +698,9 @@ function RecoveryTab() {
             : u,
         ),
       );
-    } catch (e) {
+    } catch {
       setError(`Failed to refresh ${userEmail}.`);
+      pop("Couldn't refresh", { kind: "failed" });
     } finally {
       setSyncingUser(null);
     }
@@ -748,146 +712,111 @@ function RecoveryTab() {
     try {
       await api.post("/workspace-activity/recovery/sync");
       await loadUsers();
-    } catch (e) {
+      pop("Synced from Google");
+    } catch {
       setError("Failed to sync from Google.");
+      pop("Couldn't sync", { kind: "failed" });
     } finally {
       setSyncingAll(false);
     }
   };
 
+  const notSet = <span className="ov-sub">Not set</span>;
+  const cols = [
+    { key: "userEmail", label: "Account", render: (u) => <span className="ov-cell-main">{u.userEmail}</span> },
+    { key: "recoveryEmail", label: "Recovery email", render: (u) => u.recoveryEmail || notSet },
+    { key: "recoveryPhone", label: "Recovery phone", render: (u) => u.recoveryPhone || notSet },
+    {
+      key: "lastSyncedAt",
+      label: "Last synced",
+      sortValue: (u) => (u.lastSyncedAt ? new Date(u.lastSyncedAt).getTime() : null),
+      render: (u) => (u.lastSyncedAt ? fmt(u.lastSyncedAt) : <span className="ov-sub">Never</span>),
+    },
+    {
+      key: "actions",
+      label: <span className="ok-sr">Actions</span>,
+      sortable: false,
+      num: true,
+      render: (u) => (
+        <IconBtn
+          icon="ui.sync"
+          size="sm"
+          label={`Refresh ${u.userEmail}`}
+          tip="Refresh from Google"
+          disabled={syncingUser === u.userEmail}
+          aria-busy={syncingUser === u.userEmail || undefined}
+          onClick={() => syncUser(u.userEmail)}
+        />
+      ),
+    },
+  ];
+
   return (
     <>
-      <p className="mt-2 mb-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-        The recovery email and phone an <strong>administrator</strong> has set on each account in the
-        Google Admin console.
-      </p>
-      <p className="mb-6 text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-        Separate from any recovery info a user set for themselves at myaccount.google.com — Google
-        does not expose that through its admin API, so it can't be shown here. Blank means no
-        admin-managed recovery contact is set.
-      </p>
-
-      <div className="mb-6 flex flex-wrap gap-4 bg-white dark:bg-[var(--bg-surface)] p-4 shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="flex-1 min-w-[200px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">
-            Search
-          </label>
-          <input
-            type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Filter by account, recovery email or phone..."
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          />
+      <FilterBar
+        pills={<SearchBox placeholder="Search account, email or phone" value={filterText} onChange={setFilterText} />}
+        actions={
+          <Btn kind="filled" icon="ui.sync" loading={syncingAll} onClick={syncAll}>
+            Sync all from Google
+          </Btn>
+        }
+      />
+      {error && (
+        <div className="ov-mpage-error" role="alert">
+          <span>{error}</span>
+          <IconBtn icon="ui.close" size="sm" label="Dismiss" onClick={() => setError(null)} />
         </div>
-        <div className="flex items-end gap-2">
-          <button
-            onClick={() => setFilterText("")}
-            className="px-4 py-2 border border-gray-300 dark:border-[var(--border-default)] shadow-xs text-sm font-medium rounded-md text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden whitespace-nowrap"
-          >
-            Clear
-          </button>
-          <button
-            onClick={syncAll}
-            disabled={syncingAll}
-            className="px-4 py-2 border border-transparent shadow-xs text-sm font-medium rounded-md text-white bg-brand-blue hover:bg-blue-700 focus:outline-hidden whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {syncingAll ? "Syncing..." : "Sync all from Google"}
-          </button>
-        </div>
-      </div>
-
-      {error && <div className="mb-4 text-sm text-brand-red">{error}</div>}
-
-      <div className="row-cards">
+      )}
+      <section className="ok-card">
+        {/* Admin-set only: Google's admin API doesn't expose the recovery
+            info a user set for themselves, so blank means no admin-set one. */}
+        <Head icon="ui.mail" tone="people" title="Admin-set recovery contacts" tools={<span className="ov-sub ok-num">{filteredUsers.length}</span>} />
         {loading ? (
-          <div className="text-sm text-center py-6 text-muted">Loading...</div>
-        ) : filteredUsers.length === 0 ? (
-          <div className="text-sm text-center py-6 text-muted">No accounts found</div>
+          <Skeleton kind="row" n={6} />
+        ) : loadError ? (
+          <ErrorState text="Couldn't load Workspace accounts." onRetry={loadUsers} />
         ) : (
-          filteredUsers.map((u) => (
-            <div key={u.userEmail} className="row-card">
-              <div className="row-card-title flex-wrap justify-between">
-                <span className="badge-pill font-mono">{u.userEmail}</span>
-                <button
-                  onClick={() => syncUser(u.userEmail)}
-                  disabled={syncingUser === u.userEmail}
-                  className="text-xs text-brand-blue hover:underline disabled:opacity-50 disabled:no-underline"
-                >
-                  {syncingUser === u.userEmail ? "Refreshing..." : "Refresh"}
-                </button>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Recovery email</span>
-                <span className="rcf-value">
-                  {u.recoveryEmail || <span className="text-muted">Not set</span>}
-                </span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Recovery phone</span>
-                <span className="rcf-value">
-                  {u.recoveryPhone || <span className="text-muted">Not set</span>}
-                </span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Last synced</span>
-                <span className="rcf-value">
-                  {u.lastSyncedAt
-                    ? format(new Date(u.lastSyncedAt), "MMM d, yyyy, h:mm a")
-                    : "Never"}
-                </span>
-              </div>
-            </div>
-          ))
+          <Table
+            caption="Admin-set recovery email and phone per Workspace account"
+            cols={cols}
+            rows={filteredUsers}
+            n={50}
+            empty={<Empty icon={filterText ? "ui.filter" : "ui.mail"} text={filterText ? "No accounts match." : "No Workspace accounts yet."} />}
+          />
         )}
-      </div>
+      </section>
     </>
   );
 }
+
+/* ── Page ─────────────────────────────────────────────────────────────── */
+
+const TABS = [
+  { value: "activity", label: "Events", icon: "ui.activity" },
+  { value: "connected-apps", label: "Connected apps", icon: "object.connector" },
+  { value: "devices", label: "Devices", icon: "ui.phone-screen" },
+  { value: "recovery", label: "Recovery", icon: "ui.mail" },
+];
 
 export default function WorkspaceActivity() {
   const [tab, setTab] = useState("activity");
 
   return (
-    <div className="max-w-7xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-[var(--text-primary)]">
-          Workspace Activity
-        </h1>
+    <div className="page ov-mpage">
+      <div className="page-inner">
+        <Tabs idBase="wa" label="Workspace activity" items={TABS} value={tab} onChange={setTab} />
+        <TabPanel idBase="wa" value={tab} className="ov-form-stack ov-tabpanel">
+          {tab === "activity" ? (
+            <ActivityLogTab />
+          ) : tab === "connected-apps" ? (
+            <ConnectedAppsTab />
+          ) : tab === "devices" ? (
+            <DevicesTab />
+          ) : (
+            <RecoveryTab />
+          )}
+        </TabPanel>
       </div>
-
-      <div className="border-b border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-        <nav className="-mb-px flex space-x-8">
-          {[
-            { key: "activity", label: "Activity Log" },
-            { key: "connected-apps", label: "Connected Apps" },
-            { key: "devices", label: "Devices" },
-            { key: "recovery", label: "Recovery" },
-          ].map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`whitespace-nowrap py-3 px-1 border-b-2 font-medium text-sm ${
-                tab === t.key
-                  ? "border-brand-blue text-brand-blue"
-                  : "border-transparent text-gray-500 dark:text-[var(--text-tertiary)] hover:text-gray-700 dark:text-[var(--text-secondary)] hover:border-gray-300 dark:border-[var(--border-default)]"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-      </div>
-
-      {tab === "activity" ? (
-        <ActivityLogTab />
-      ) : tab === "connected-apps" ? (
-        <ConnectedAppsTab />
-      ) : tab === "devices" ? (
-        <DevicesTab />
-      ) : (
-        <RecoveryTab />
-      )}
     </div>
   );
 }

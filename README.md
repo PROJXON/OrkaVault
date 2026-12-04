@@ -58,7 +58,7 @@ their Profile.
 ## 🛠️ Tech Stack
 | Layer | Technology |
 |---|---|
-| **Frontend** | React 18, Vite, Tailwind CSS, Electron (desktop shell) |
+| **Frontend** | React 19, Vite, OrkaOS Design System V2 (tokens + kit) on Tailwind CSS, Electron (desktop shell) |
 | **Backend** | Node.js, Express, TypeScript, Prisma ORM |
 | **Database** | PostgreSQL |
 | **Auth** | JWT (access + refresh), TOTP based MFA |
@@ -69,7 +69,7 @@ their Profile.
 ## 🏗️ Project Structure
 ```
 backend/    Express + TypeScript API, Prisma/PostgreSQL, JWT auth
-frontend/   React 18 + Vite + Electron desktop shell
+frontend/   React 19 + Vite + Electron desktop shell
 buildlogs/  Notes on why past changes were made
 ```
 These are two independent apps with their own `package.json` and

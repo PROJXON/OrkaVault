@@ -67,6 +67,8 @@ export interface AuthenticatedRequest extends Request {
     managedCollections: any[];
     clearanceLevel: string | null;
     mfaEnabled: boolean;
+    // Admin-forced re-enrollment pending: held at MFA setup like !mfaEnabled.
+    mfaResetRequired: boolean;
   };
   // Computed once per request by requireAuth (GET /auth/me returns it).
   pendingAcceptances?: PendingAcceptance[];
@@ -98,6 +100,30 @@ export function verifyAccessToken(token: string): JwtPayload {
  */
 export function verifyRefreshToken(token: string): JwtPayload {
   return jwt.verify(token, process.env.JWT_REFRESH_SECRET as string) as JwtPayload;
+}
+
+/**
+ * True when a token was issued before the user's tokensValidAfter (set by
+ * the admin forced MFA reset), i.e. the session was signed out. Every path
+ * that accepts an access or refresh token must check this.
+ */
+export function isTokenRevoked(
+  decoded: { iat?: number },
+  user: { tokensValidAfter: Date | null },
+): boolean {
+  if (!user.tokensValidAfter) return false;
+  if (typeof decoded.iat !== "number") return true;
+  return decoded.iat * 1000 < user.tokensValidAfter.getTime();
+}
+
+/**
+ * True when the user has a usable, current second factor: MFA is on and no
+ * admin-forced re-enrollment is pending. Anything short of that is held at
+ * MFA setup (requireAuth) and refused on the non-requireAuth paths (SSE,
+ * Discord).
+ */
+export function hasCurrentMfa(user: { mfaEnabled: boolean; mfaResetRequired: boolean }): boolean {
+  return user.mfaEnabled && !user.mfaResetRequired;
 }
 
 /**
@@ -153,6 +179,13 @@ export async function requireAuth(
       return;
     }
 
+    // Signed out by the admin forced MFA reset: 401 sends the client to
+    // /auth/refresh, which refuses too, so the user has to sign in again.
+    if (isTokenRevoked(decoded as JwtPayload & { iat?: number }, user)) {
+      res.status(401).json({ error: "Your session has ended. Please sign in again." });
+      return;
+    }
+
     if (!user.active) {
       res.status(403).json({
         error:
@@ -177,6 +210,7 @@ export async function requireAuth(
       managedCollections: user.managedCollections,
       clearanceLevel: user.clearanceLevel,
       mfaEnabled: user.mfaEnabled,
+      mfaResetRequired: user.mfaResetRequired,
     };
 
     const cleanUrl = req.originalUrl.split("?")[0];
@@ -197,7 +231,8 @@ export async function requireAuth(
       return;
     }
 
-    // If user does not have MFA enabled, restrict them to MFA setup and basic profile endpoints.
+    // If user does not have MFA enabled, or an admin required a new MFA
+    // enrollment, restrict them to MFA setup and basic profile endpoints.
     // /acknowledge is here because the System Use Notice gate comes before MFA setup.
     const allowedUrls = [
       "/api/auth/me",
@@ -209,10 +244,13 @@ export async function requireAuth(
       "/api/departments"
     ];
 
-    if (!user.mfaEnabled && !allowedUrls.includes(cleanUrl)) {
+    if (!hasCurrentMfa(user) && !allowedUrls.includes(cleanUrl)) {
       res.status(403).json({
-        error: "Two-Factor Authentication (MFA) setup is required before you can access this resource.",
+        error: user.mfaResetRequired
+          ? "An administrator requires you to set up a new MFA authenticator before you can continue."
+          : "Two-Factor Authentication (MFA) setup is required before you can access this resource.",
         mfaSetupRequired: true,
+        mfaResetRequired: user.mfaResetRequired,
       });
       return;
     }

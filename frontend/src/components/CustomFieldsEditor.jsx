@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Plus, Trash2, ChevronUp, ChevronDown, Eye, EyeOff } from "lucide-react";
+import { Btn, IconBtn } from "./kit";
 
 const MAX_FIELDS = 20;
 let nextKey = 0;
@@ -20,6 +20,7 @@ export const customFieldsPayload = (rows) =>
     value: r.id && r.value === "" ? null : r.value,
   }));
 
+// Phase 11: markup on kit inputs/buttons (was the old .input/.btn classes).
 export default function CustomFieldsEditor({ fields, onChange }) {
   const [visibleKeys, setVisibleKeys] = useState(() => new Set());
 
@@ -41,65 +42,60 @@ export default function CustomFieldsEditor({ fields, onChange }) {
     });
 
   return (
-    <div>
-      <label className="field-label">
-        Custom Fields <span className="text-gray-400 font-normal">(optional — values are encrypted like the password)</span>
+    <div className="ok-field">
+      <label>
+        Custom fields <span className="ov-sub ov-inline">(optional; values are encrypted like the password)</span>
       </label>
       {fields.length > 0 && (
-        <div className="mt-1 space-y-2">
-          {fields.map((f, i) => (
-            <div key={f.key} className="flex items-center gap-2">
-              <input
-                type="text"
-                required
-                maxLength={64}
-                value={f.label}
-                onChange={(e) => update(f.key, { label: e.target.value })}
-                className="input"
-                style={{ flex: "0 0 34%" }}
-                placeholder="Label, e.g. PIN"
-                aria-label="Field label"
-              />
-              <div className="relative flex-1 min-w-0">
+        <div className="ov-cfe">
+          {fields.map((f, i) => {
+            const shown = visibleKeys.has(f.key);
+            return (
+              <div key={f.key} className="ov-cfe-row">
                 <input
-                  type={visibleKeys.has(f.key) ? "text" : "password"}
-                  required={!f.id}
-                  maxLength={4096}
-                  value={f.value}
-                  onChange={(e) => update(f.key, { value: e.target.value })}
-                  className="input"
-                  style={{ paddingRight: 36 }}
-                  placeholder={f.id ? "Unchanged — type to replace" : "Value"}
-                  autoComplete="new-password"
-                  aria-label={`${f.label || "Field"} value`}
+                  type="text"
+                  required
+                  maxLength={64}
+                  value={f.label}
+                  onChange={(e) => update(f.key, { label: e.target.value })}
+                  className="ok-input ov-cfe-label"
+                  placeholder="Label, e.g. PIN"
+                  aria-label="Field label"
                 />
-                <button
-                  type="button"
-                  onClick={() => toggleVisible(f.key)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center"
-                  style={{ color: "var(--text-tertiary)" }}
-                  title={visibleKeys.has(f.key) ? "Hide value" : "Show value"}
-                >
-                  {visibleKeys.has(f.key) ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                <div className="ov-pw ov-cfe-value">
+                  <input
+                    type={shown ? "text" : "password"}
+                    required={!f.id}
+                    maxLength={4096}
+                    value={f.value}
+                    onChange={(e) => update(f.key, { value: e.target.value })}
+                    className="ok-input ov-pw-input"
+                    placeholder={f.id ? "Unchanged; type to replace" : "Value"}
+                    autoComplete="new-password"
+                    aria-label={`${f.label || "Field"} value`}
+                  />
+                  <IconBtn
+                    icon={shown ? "ui.hide" : "ui.view"}
+                    size="sm"
+                    className="ov-pw-toggle"
+                    label={shown ? "Hide value" : "Show value"}
+                    onClick={() => toggleVisible(f.key)}
+                  />
+                </div>
+                <IconBtn icon="ui.up" size="sm" label="Move up" onClick={() => move(i, -1)} disabled={i === 0} />
+                <IconBtn icon="ui.down" size="sm" label="Move down" onClick={() => move(i, 1)} disabled={i === fields.length - 1} />
+                <IconBtn icon="ui.trash" size="sm" label="Remove field" onClick={() => remove(f.key)} />
               </div>
-              <button type="button" className="iconbtn shrink-0 disabled:opacity-40" style={{ width: 28, height: 28 }} onClick={() => move(i, -1)} disabled={i === 0} title="Move up">
-                <ChevronUp width={14} height={14} />
-              </button>
-              <button type="button" className="iconbtn shrink-0 disabled:opacity-40" style={{ width: 28, height: 28 }} onClick={() => move(i, 1)} disabled={i === fields.length - 1} title="Move down">
-                <ChevronDown width={14} height={14} />
-              </button>
-              <button type="button" className="iconbtn shrink-0" style={{ width: 28, height: 28 }} onClick={() => remove(f.key)} title="Remove field">
-                <Trash2 width={14} height={14} />
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {fields.length < MAX_FIELDS && (
-        <button type="button" onClick={add} className="btn btn-secondary btn-sm mt-2">
-          <Plus width={14} height={14} /> Add Field
-        </button>
+        <div>
+          <Btn kind="outlined" size="sm" icon="ui.add" onClick={add}>
+            Add field
+          </Btn>
+        </div>
       )}
     </div>
   );

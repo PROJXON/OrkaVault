@@ -1,524 +1,634 @@
 import React, { useState, useEffect } from "react";
-import api from "../lib/api";
-import { Trash2, Edit2, X, Check, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
+import api from "../lib/api";
+import { useAuth } from "../lib/authContext";
 import ContentTab from "../components/ContentAdmin";
 import IntegrationsTab from "../components/settings/IntegrationsTab";
+import {
+  Btn,
+  ChipIcon,
+  Confirm,
+  Empty,
+  ErrorState,
+  Field,
+  Head,
+  IconBtn,
+  Skeleton,
+  TabPanel,
+  Tabs,
+  Toggle,
+  usePop,
+} from "../components/kit";
 
-function PoliciesTab() {
-  const [settings, setSettings] = useState({
-    MIN_HEALTH_SCORE: "40",
-    ROTATION_WARNING_DAYS: "7",
-    OFFBOARDING_ALERT_DAYS: "30",
-    REQUIRE_TOTP_QR: "true"
-  });
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
+/*
+ * Settings (Phase 10, ADMIN). Tabs with icons; every form is kit Fields in a
+ * card with its save button bottom right. The saves are the same
+ * POST /policies/bulk calls with the same names and types. "Saved" and
+ * failures are pop badges; a failure also shows in place. Content and
+ * Integrations are their own components (ContentAdmin.jsx,
+ * settings/IntegrationsTab.jsx); their publish / show-once key / TOTP
+ * step-up behaviour is unchanged (R14).
+ */
 
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const { data } = await api.get("/policies");
-        const newSettings = { ...settings };
-        data.forEach(p => {
-          if (p.value !== null && p.value !== undefined) {
-             newSettings[p.name] = p.value;
-          }
-        });
-        setSettings(newSettings);
-      } catch (e) {
-        console.error("Failed to fetch policies");
-      }
-    };
-    fetchSettings();
-  }, []);
-
-  const handleSave = async () => {
-    setLoading(true);
-    setMessage("");
-    try {
-      await api.post("/policies/bulk", {
-        policies: [
-          { name: "MIN_HEALTH_SCORE", value: settings.MIN_HEALTH_SCORE, type: "SYSTEM" },
-          { name: "ROTATION_WARNING_DAYS", value: settings.ROTATION_WARNING_DAYS, type: "SYSTEM" },
-          { name: "OFFBOARDING_ALERT_DAYS", value: settings.OFFBOARDING_ALERT_DAYS, type: "SYSTEM" },
-          { name: "REQUIRE_TOTP_QR", value: settings.REQUIRE_TOTP_QR, type: "SECURITY" },
-        ]
-      });
-      setMessage("Settings saved successfully.");
-    } catch (e) {
-      setMessage("Failed to save settings.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
+function InlineError({ text, onDismiss }) {
+  if (!text) return null;
   return (
-    <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-      <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)] flex justify-between items-center">
-        <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">
-          Security Policies
-        </h3>
-        {message && (
-          <span className={`text-sm ${message.includes("success") ? "text-brand-green" : "text-brand-red"}`}>
-            {message}
-          </span>
-        )}
-      </div>
-      <div className="px-6 py-5 space-y-6">
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Minimum Password Health Score
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            Passwords scoring below this threshold will trigger alerts to the
-            owner and admins.
-          </p>
-          <input
-            type="number"
-            value={settings.MIN_HEALTH_SCORE}
-            onChange={(e) => setSettings({ ...settings, MIN_HEALTH_SCORE: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-32"
-          />
-        </div>
-
-        <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Rotation Warning Window (Days)
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            How many days before a password rotation is due should alerts
-            begin?
-          </p>
-          <input
-            type="number"
-            value={settings.ROTATION_WARNING_DAYS}
-            onChange={(e) => setSettings({ ...settings, ROTATION_WARNING_DAYS: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-32"
-          />
-        </div>
-
-        <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Offboarding Alert Window (Days)
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            Alert admins when a user's set end date falls within this window.
-          </p>
-          <input
-            type="number"
-            value={settings.OFFBOARDING_ALERT_DAYS}
-            onChange={(e) => setSettings({ ...settings, OFFBOARDING_ALERT_DAYS: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-32"
-          />
-        </div>
-
-        <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-        <div className="flex items-start justify-between">
-          <div className="pr-6">
-            <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-              Require Authenticator QR Code for Google Workspace
-            </label>
-            <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-              When enabled, adding or editing a Google Workspace entry
-              requires a TOTP QR code. Bulk CSV import always skips this
-              requirement (a QR image can't be embedded in a CSV row) and
-              flags imported entries for a follow-up upload regardless of
-              this setting.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.REQUIRE_TOTP_QR !== "false"}
-            onClick={() =>
-              setSettings({
-                ...settings,
-                REQUIRE_TOTP_QR: settings.REQUIRE_TOTP_QR === "false" ? "true" : "false",
-              })
-            }
-            className={`relative inline-flex shrink-0 h-6 w-11 border-2 border-transparent rounded-full cursor-pointer transition-colors focus:outline-hidden focus:ring-2 focus:ring-brand-blue ${
-              settings.REQUIRE_TOTP_QR !== "false" ? "bg-brand-blue" : "bg-gray-200"
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white dark:bg-[var(--bg-surface)] shadow-sm transform transition-transform ${
-                settings.REQUIRE_TOTP_QR !== "false" ? "translate-x-5" : "translate-x-0"
-              }`}
-            />
-          </button>
-        </div>
-      </div>
-      <div className="px-6 py-4 bg-gray-50 dark:bg-[var(--bg-canvas)] flex justify-end">
-        <button
-          onClick={handleSave}
-          disabled={loading}
-          className="bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-        >
-          {loading ? "Saving..." : "Save Policies"}
-        </button>
-      </div>
+    <div className="ov-mpage-error" role="alert">
+      <span>{text}</span>
+      {onDismiss && <IconBtn icon="ui.close" size="sm" label="Dismiss" onClick={onDismiss} />}
     </div>
   );
 }
 
+/* Reads the named policies into `defaults`' shape (keeps defaults for unset ones). */
+function usePolicies(defaults) {
+  const [values, setValues] = useState(defaults);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const load = async () => {
+    setLoadError(false);
+    try {
+      const { data } = await api.get("/policies");
+      const next = { ...defaults };
+      data.forEach((p) => {
+        if (p.name in next && p.value !== null && p.value !== undefined) next[p.name] = p.value;
+      });
+      setValues(next);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { values, setValues, loading, loadError, reload: load };
+}
+
+function useSave(build) {
+  const pop = usePop();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await api.post("/policies/bulk", { policies: build() });
+      pop("Saved");
+    } catch {
+      setError("Failed to save settings.");
+      pop("Couldn't save", { kind: "failed" });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return { saving, error, setError, save };
+}
+
+/* ── Policies ─────────────────────────────────────────────────────────── */
+
+function PoliciesTab() {
+  const { values: s, setValues: set, loading, loadError, reload } = usePolicies({
+    MIN_HEALTH_SCORE: "40",
+    ROTATION_WARNING_DAYS: "7",
+    OFFBOARDING_ALERT_DAYS: "30",
+    REQUIRE_TOTP_QR: "true",
+  });
+  const { saving, error, setError, save } = useSave(() => [
+    { name: "MIN_HEALTH_SCORE", value: s.MIN_HEALTH_SCORE, type: "SYSTEM" },
+    { name: "ROTATION_WARNING_DAYS", value: s.ROTATION_WARNING_DAYS, type: "SYSTEM" },
+    { name: "OFFBOARDING_ALERT_DAYS", value: s.OFFBOARDING_ALERT_DAYS, type: "SYSTEM" },
+    { name: "REQUIRE_TOTP_QR", value: s.REQUIRE_TOTP_QR, type: "SECURITY" },
+  ]);
+
+  return (
+    <section className="ok-card">
+      <Head icon="object.policy" tone="brand" title="Security policies" />
+      {loading ? (
+        <Skeleton kind="row" n={4} />
+      ) : loadError ? (
+        <ErrorState text="Couldn't load the policies." onRetry={reload} />
+      ) : (
+        <>
+          <div className="ov-form-grid">
+            <Field
+              label="Minimum password health score"
+              type="number"
+              icon="field.f-number"
+              hint="Below this, the owner and admins get an alert."
+              value={s.MIN_HEALTH_SCORE}
+              onChange={(e) => set({ ...s, MIN_HEALTH_SCORE: e.target.value })}
+            />
+            <Field
+              label="Rotation warning (days before due)"
+              type="number"
+              icon="ui.sync"
+              value={s.ROTATION_WARNING_DAYS}
+              onChange={(e) => set({ ...s, ROTATION_WARNING_DAYS: e.target.value })}
+            />
+            <Field
+              label="Offboarding alert (days before end date)"
+              type="number"
+              icon="ui.logout"
+              value={s.OFFBOARDING_ALERT_DAYS}
+              onChange={(e) => set({ ...s, OFFBOARDING_ALERT_DAYS: e.target.value })}
+            />
+            <div className="ok-field">
+              <label>Require an authenticator QR for Google Workspace entries</label>
+              <Toggle
+                label="Required"
+                showLabel
+                on={s.REQUIRE_TOTP_QR !== "false"}
+                onChange={(on) => set({ ...s, REQUIRE_TOTP_QR: on ? "true" : "false" })}
+              />
+              <span className="ok-hint">CSV import always skips it and flags the entries for a QR upload.</span>
+            </div>
+          </div>
+          <InlineError text={error} onDismiss={() => setError("")} />
+          <div className="ov-form-actions">
+            <Btn kind="filled" icon="ui.save" loading={saving} onClick={save}>
+              Save policies
+            </Btn>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/* ── Require new MFA (incident response) ──────────────────────────────── */
+
+// Typed word that unlocks the danger button: this signs out every user.
+const MFA_RESET_WORD = "RESET";
+
+function MfaResetCard() {
+  const pop = usePop();
+  const { logout } = useAuth();
+  const [status, setStatus] = useState(null);
+  const [statusError, setStatusError] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [dialogError, setDialogError] = useState("");
+
+  const loadStatus = async () => {
+    setStatusError(false);
+    try {
+      const { data } = await api.get("/users/mfa/reset-status");
+      setStatus(data);
+    } catch {
+      setStatusError(true);
+    }
+  };
+  useEffect(() => {
+    loadStatus();
+  }, []);
+
+  const close = () => {
+    setOpen(false);
+    setTyped("");
+    setMfaCode("");
+    setDialogError("");
+  };
+
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    setDialogError("");
+    try {
+      const { data } = await api.post("/users/mfa/force-reset", {
+        mfaCode,
+        reason: reason.trim() || undefined,
+      });
+      close();
+      pop(`${data.usersFlagged} ${data.usersFlagged === 1 ? "user" : "users"} must set up a new authenticator`);
+      // This admin was signed out with everyone else; go to sign-in now
+      // rather than on the next failed request.
+      await logout();
+    } catch (e) {
+      const msg = e.response?.data?.error || "Failed to require new MFA.";
+      if (e.response?.data?.code === "STEP_UP_FAILED" || e.response?.status === 429) {
+        // Wrong / reused code or lockout: keep the dialog open to retry.
+        setDialogError(msg);
+        setMfaCode("");
+      } else {
+        setError(msg);
+        pop("Couldn't require new MFA", { kind: "failed" });
+        close();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="ok-card">
+      <Head
+        icon="progress.shield"
+        tone="warning"
+        title="Require new MFA for everyone"
+        tools={
+          status && status.pending > 0 ? (
+            <span className="ov-sub ok-num">
+              {status.pending} of {status.total} still to renew
+            </span>
+          ) : null
+        }
+      />
+      <div className="ov-form-stack">
+        <p className="ov-muted-note">
+          Use this if authenticator secrets may have leaked (for example, a vulnerable package or a third-party
+          service saw them). Every user is signed out and every remembered device is removed. Users sign in with
+          their current code once, then can do nothing until they scan a new QR code. You're included. Keep the
+          old OrkaVault entry in your authenticator app until the new QR code is on screen: you need its code to
+          sign in.
+        </p>
+        {statusError && <ErrorState text="Couldn't load how many users still have to renew." onRetry={loadStatus} />}
+        <Field
+          label="Reason (optional, audit log only)"
+          icon="object.doc"
+          placeholder="e.g. TOTP secrets exposed to an external QR service"
+          maxLength={300}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+        <InlineError text={error} onDismiss={() => setError("")} />
+        <div className="ov-form-actions">
+          <Btn kind="danger" icon="ui.lock" onClick={() => setOpen(true)}>
+            Require new MFA
+          </Btn>
+        </div>
+      </div>
+
+      <Confirm
+        open={open}
+        verb="Require new MFA for"
+        action="Require new MFA"
+        object="every user"
+        icon="ui.lock"
+        keepLabel="Cancel"
+        text={`Everyone, you included, is signed out now. Sign back in with your current authenticator code (keep the old entry in your app), then set up the new one. Type ${MFA_RESET_WORD} and a code from your authenticator app to confirm.`}
+        busy={busy}
+        actionDisabled={typed !== MFA_RESET_WORD || !/^\d{6}$/.test(mfaCode)}
+        onCancel={close}
+        onConfirm={run}
+      >
+        <div className="ov-form-stack">
+          <Field
+            label={`Type ${MFA_RESET_WORD}`}
+            placeholder={MFA_RESET_WORD}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            autoComplete="off"
+          />
+          <Field
+            label="Authenticator code"
+            placeholder="123456"
+            inputMode="numeric"
+            maxLength={6}
+            autoComplete="one-time-code"
+            value={mfaCode}
+            onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
+          />
+          <InlineError text={dialogError} />
+        </div>
+      </Confirm>
+    </section>
+  );
+}
+
+/* ── Sign-in blocks (IP blocks + account MFA lockouts) ────────────────── */
+
+const fmtWhen = (d) => new Date(d).toLocaleString();
+
+function SignInBlocksCard() {
+  const pop = usePop();
+  const [rows, setRows] = useState(null);
+  const [loadError, setLoadError] = useState(false);
+  const [clearing, setClearing] = useState(null);
+
+  const load = async () => {
+    setLoadError(false);
+    try {
+      const { data } = await api.get("/auth-blocks");
+      setRows(data);
+    } catch {
+      setLoadError(true);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  const lift = async (r) => {
+    setClearing(`${r.scope}:${r.key}`);
+    try {
+      await api.delete(`/auth-blocks/${r.scope}/${encodeURIComponent(r.key)}`);
+      pop(r.blocked ? "Block lifted" : "Cleared");
+      await load();
+    } catch {
+      pop("Couldn't lift the block", { kind: "failed" });
+    } finally {
+      setClearing(null);
+    }
+  };
+
+  const blockedCount = rows?.filter((r) => r.blocked).length ?? 0;
+
+  return (
+    <section className="ok-card">
+      <Head
+        icon="ui.lock"
+        tone={blockedCount ? "error" : "neutral"}
+        title="Sign-in blocks"
+        tools={
+          <span className="ov-sub ok-num">
+            {blockedCount} blocked
+          </span>
+        }
+      />
+      <p className="ov-muted-note">
+        10 failed sign-in or MFA attempts in 15 minutes from one IP block it from signing in for 10 minutes, then 30
+        minutes, 1 hour and 24 hours on repeat. 10 wrong MFA codes for one account lock its code checks for 15
+        minutes. Shown: active blocks and anything with failures in the last 24 hours. Every block is in the audit
+        log with its IP.
+      </p>
+      {loadError ? (
+        <ErrorState text="Couldn't load the sign-in blocks." onRetry={load} />
+      ) : rows === null ? (
+        <Skeleton kind="row" n={3} />
+      ) : rows.length === 0 ? (
+        <Empty icon="progress.shield" text="No failed attempts in the last 24 hours." />
+      ) : (
+        rows.map((r) => (
+          <div key={`${r.scope}:${r.key}`} className="ok-mini ov-wa-item">
+            <ChipIcon icon={r.scope === "IP" ? "ui.place" : "ui.profile"} tone={r.blocked ? "error" : "neutral"} />
+            <span className="ok-grow ov-mini-txt">
+              <span className="ov-mono ok-ell">
+                {r.label}
+                {r.name ? ` (${r.name})` : ""}
+              </span>
+              <span className="ov-sub">
+                {r.scope === "IP" ? "IP address" : "Account MFA codes"}
+                {r.blocked
+                  ? ` · blocked until ${fmtWhen(r.lockedUntil)}`
+                  : ` · ${r.failures} failed in the current window`}
+                {r.scope === "IP" && r.strikes > 0 ? ` · block #${r.strikes}` : ""}
+                {` · last ${fmtWhen(r.lastFailureAt)}`}
+                {r.lastReason ? ` (${r.lastReason})` : ""}
+              </span>
+            </span>
+            <span className="end">
+              <IconBtn
+                icon="ui.unlock"
+                size="sm"
+                label={r.blocked ? `Lift block on ${r.label}` : `Clear failures for ${r.label}`}
+                tip={r.blocked ? "Lift block" : "Clear"}
+                disabled={clearing === `${r.scope}:${r.key}`}
+                onClick={() => lift(r)}
+              />
+            </span>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+/* ── Alerts ───────────────────────────────────────────────────────────── */
+
 function AlertsTab() {
-  const [urls, setUrls] = useState({
+  const { values: u, setValues: set, loading, loadError, reload } = usePolicies({
     DISCORD_WEBHOOK_URL: "",
     GCHAT_WEBHOOK_URL: "",
     WORKSPACE_ALLOWED_IPS: "",
     WORKSPACE_ALLOWED_COUNTRIES: "",
   });
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
-
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const { data } = await api.get("/policies");
-        const newUrls = { ...urls };
-        data.forEach((p) => {
-          if (p.name in newUrls && p.value) {
-            newUrls[p.name] = p.value;
-          }
-        });
-        setUrls(newUrls);
-      } catch (e) {
-        console.error("Failed to fetch policies");
-      }
-    };
-    fetchSettings();
-  }, []);
-
-  const handleSave = async () => {
-    setLoading(true);
-    setMessage("");
-    try {
-      await api.post("/policies/bulk", {
-        policies: [
-          { name: "DISCORD_WEBHOOK_URL", value: urls.DISCORD_WEBHOOK_URL, type: "ALERTS" },
-          { name: "GCHAT_WEBHOOK_URL", value: urls.GCHAT_WEBHOOK_URL, type: "ALERTS" },
-          { name: "WORKSPACE_ALLOWED_IPS", value: urls.WORKSPACE_ALLOWED_IPS, type: "ALERTS" },
-          { name: "WORKSPACE_ALLOWED_COUNTRIES", value: urls.WORKSPACE_ALLOWED_COUNTRIES, type: "ALERTS" },
-        ],
-      });
-      setMessage("Settings saved successfully.");
-    } catch (e) {
-      setMessage("Failed to save settings.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { saving, error, setError, save } = useSave(() => [
+    { name: "DISCORD_WEBHOOK_URL", value: u.DISCORD_WEBHOOK_URL, type: "ALERTS" },
+    { name: "GCHAT_WEBHOOK_URL", value: u.GCHAT_WEBHOOK_URL, type: "ALERTS" },
+    { name: "WORKSPACE_ALLOWED_IPS", value: u.WORKSPACE_ALLOWED_IPS, type: "ALERTS" },
+    { name: "WORKSPACE_ALLOWED_COUNTRIES", value: u.WORKSPACE_ALLOWED_COUNTRIES, type: "ALERTS" },
+  ]);
 
   return (
-    <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-      <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)] flex justify-between items-center">
-        <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">
-          Chat Alerts
-        </h3>
-        {message && (
-          <span className={`text-sm ${message.includes("success") ? "text-brand-green" : "text-brand-red"}`}>
-            {message}
-          </span>
-        )}
-      </div>
-      <div className="px-6 py-5 space-y-6">
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Discord Webhook URL
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            Access-request activity (new/approved/denied) will be posted to
-            this channel. Create one via Channel Settings &rarr;
-            Integrations &rarr; Webhooks in Discord. Leave blank to disable.
-          </p>
-          <input
-            type="text"
-            placeholder="https://discord.com/api/webhooks/..."
-            value={urls.DISCORD_WEBHOOK_URL}
-            onChange={(e) => setUrls({ ...urls, DISCORD_WEBHOOK_URL: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-full"
-          />
-        </div>
-
-        <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Google Chat Webhook URL
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            Same events, posted to a Google Chat space. Create one via
-            Space &rarr; Apps &amp; integrations &rarr; Webhooks. Leave
-            blank to disable.
-          </p>
-          <input
-            type="text"
-            placeholder="https://chat.googleapis.com/v1/spaces/..."
-            value={urls.GCHAT_WEBHOOK_URL}
-            onChange={(e) => setUrls({ ...urls, GCHAT_WEBHOOK_URL: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-full"
-          />
-        </div>
-
-        <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Workspace Login Allow-List (IPs)
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            Comma-separated IP addresses/prefixes. Workspace logins from
-            outside this list trigger an alert (Phase 2, Workspace
-            monitoring). Leave blank to disable this check.
-          </p>
-          <input
-            type="text"
-            placeholder="203.0.113.4, 198.51.100.0"
-            value={urls.WORKSPACE_ALLOWED_IPS}
-            onChange={(e) => setUrls({ ...urls, WORKSPACE_ALLOWED_IPS: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-full"
-          />
-        </div>
-
-        <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-        <div>
-          <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-            Workspace Login Allow-List (Countries)
-          </label>
-          <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-            Comma-separated ISO country codes. Best-effort: only checked
-            when Google's event includes a country field. Leave blank to
-            disable this check.
-          </p>
-          <input
-            type="text"
-            placeholder="US, CA"
-            value={urls.WORKSPACE_ALLOWED_COUNTRIES}
-            onChange={(e) => setUrls({ ...urls, WORKSPACE_ALLOWED_COUNTRIES: e.target.value })}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-full"
-          />
-        </div>
-      </div>
-      <div className="px-6 py-4 bg-gray-50 dark:bg-[var(--bg-canvas)] text-right">
-        <button
-          onClick={handleSave}
-          disabled={loading}
-          className="inline-flex items-center bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-        >
-          {loading ? "Saving..." : "Save Alerts"}
-        </button>
-      </div>
-    </div>
+    <section className="ok-card">
+      <Head icon="ui.bell-ring" tone="warning" title="Chat alerts" />
+      {loading ? (
+        <Skeleton kind="row" n={4} />
+      ) : loadError ? (
+        <ErrorState text="Couldn't load the alert settings." onRetry={reload} />
+      ) : (
+        <>
+          <div className="ov-form-stack">
+            <Field
+              label="Discord webhook URL"
+              icon="ui.link"
+              placeholder="https://discord.com/api/webhooks/..."
+              hint="Access requests (new, approved, denied) post here. Blank turns it off."
+              value={u.DISCORD_WEBHOOK_URL}
+              onChange={(e) => set({ ...u, DISCORD_WEBHOOK_URL: e.target.value })}
+            />
+            <Field
+              label="Google Chat webhook URL"
+              icon="ui.link"
+              placeholder="https://chat.googleapis.com/v1/spaces/..."
+              hint="The same events, to a Chat space. Blank turns it off."
+              value={u.GCHAT_WEBHOOK_URL}
+              onChange={(e) => set({ ...u, GCHAT_WEBHOOK_URL: e.target.value })}
+            />
+            <div className="ov-form-grid">
+              <Field
+                label="Workspace login allow-list: IPs"
+                icon="ui.place"
+                placeholder="203.0.113.4, 198.51.100.0"
+                hint="Comma-separated. Logins from elsewhere raise an alert. Blank turns it off."
+                value={u.WORKSPACE_ALLOWED_IPS}
+                onChange={(e) => set({ ...u, WORKSPACE_ALLOWED_IPS: e.target.value })}
+              />
+              <Field
+                label="Workspace login allow-list: countries"
+                icon="ui.compass"
+                placeholder="US, CA"
+                hint="ISO codes. Checked only when Google sends a country."
+                value={u.WORKSPACE_ALLOWED_COUNTRIES}
+                onChange={(e) => set({ ...u, WORKSPACE_ALLOWED_COUNTRIES: e.target.value })}
+              />
+            </div>
+          </div>
+          <InlineError text={error} onDismiss={() => setError("")} />
+          <div className="ov-form-actions">
+            <Btn kind="filled" icon="ui.save" loading={saving} onClick={save}>
+              Save alerts
+            </Btn>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
+/* ── Backups ──────────────────────────────────────────────────────────── */
+
+const formatBytes = (bytes) => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 function BackupsTab() {
-  const [settings, setSettings] = useState({
+  const pop = usePop();
+  const { values: s, setValues: set, loading, loadError, reload } = usePolicies({
     AUDIT_LOG_RETENTION_DAYS: "",
     MAX_AUDIT_BACKUPS: "10",
   });
+  const { saving, error, setError, save } = useSave(() => [
+    { name: "AUDIT_LOG_RETENTION_DAYS", value: s.AUDIT_LOG_RETENTION_DAYS, type: "SYSTEM" },
+    { name: "MAX_AUDIT_BACKUPS", value: s.MAX_AUDIT_BACKUPS, type: "SYSTEM" },
+  ]);
   const [backups, setBackups] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [backupsError, setBackupsError] = useState(false);
   const [running, setRunning] = useState(false);
-  const [message, setMessage] = useState("");
 
-  const fetchAll = async () => {
+  const loadBackups = async () => {
+    setBackupsError(false);
     try {
-      const [{ data: policies }, { data: backupList }] = await Promise.all([
-        api.get("/policies"),
-        api.get("/backups"),
-      ]);
-      const newSettings = { ...settings };
-      policies.forEach((p) => {
-        if (p.name in newSettings && p.value !== null && p.value !== undefined) {
-          newSettings[p.name] = p.value;
-        }
-      });
-      setSettings(newSettings);
-      setBackups(backupList);
-    } catch (e) {
-      console.error("Failed to load backup settings");
+      const { data } = await api.get("/backups");
+      setBackups(data);
+    } catch {
+      setBackupsError(true);
     }
   };
-
   useEffect(() => {
-    fetchAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    loadBackups();
   }, []);
-
-  const handleSave = async () => {
-    setLoading(true);
-    setMessage("");
-    try {
-      await api.post("/policies/bulk", {
-        policies: [
-          { name: "AUDIT_LOG_RETENTION_DAYS", value: settings.AUDIT_LOG_RETENTION_DAYS, type: "SYSTEM" },
-          { name: "MAX_AUDIT_BACKUPS", value: settings.MAX_AUDIT_BACKUPS, type: "SYSTEM" },
-        ],
-      });
-      setMessage("Settings saved successfully.");
-    } catch (e) {
-      setMessage("Failed to save settings.");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleRunNow = async () => {
     setRunning(true);
-    setMessage("");
+    setError("");
     try {
       const { data } = await api.post("/backups/run");
-      setMessage(data.message);
-      await fetchAll();
+      pop(data.message || "Backup sweep done", { kind: "info" });
+      await Promise.all([reload(), loadBackups()]);
     } catch (e) {
-      setMessage(e.response?.data?.error || "Failed to run backup sweep.");
+      setError(e.response?.data?.error || "Failed to run backup sweep.");
+      pop("Couldn't run the backup", { kind: "failed" });
     } finally {
       setRunning(false);
     }
   };
 
-  const formatBytes = (bytes) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
+  const download = (b) =>
+    api
+      .get(`/backups/${b.filename}`, { responseType: "blob" })
+      .then(({ data }) => {
+        const url = window.URL.createObjectURL(data);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = b.filename;
+        a.click();
+        window.URL.revokeObjectURL(url);
+      })
+      .catch(() => pop("Couldn't download", { kind: "failed" }));
 
   return (
     <>
-      <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-        <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)] flex justify-between items-center">
-          <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">
-            Audit Log Retention
-          </h3>
-          {message && (
-            <span className={`text-sm ${message.toLowerCase().includes("fail") ? "text-brand-red" : "text-brand-green"}`}>
-              {message}
-            </span>
-          )}
-        </div>
-        <div className="px-6 py-5 space-y-6">
-          <div>
-            <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-              Retention Window (Days)
-            </label>
-            <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-              Audit log entries older than this are backed up to a CSV file below and removed from the
-              database. Leave blank to keep audit logs indefinitely (no automatic backup/purge).
-            </p>
-            <input
-              type="number"
-              min="1"
-              placeholder="e.g. 365"
-              value={settings.AUDIT_LOG_RETENTION_DAYS}
-              onChange={(e) => setSettings({ ...settings, AUDIT_LOG_RETENTION_DAYS: e.target.value })}
-              className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-32"
-            />
-          </div>
+      <section className="ok-card">
+        <Head icon="ui.history" tone="brand" title="Audit log retention" />
+        {loading ? (
+          <Skeleton kind="row" n={2} />
+        ) : loadError ? (
+          <ErrorState text="Couldn't load the retention settings." onRetry={reload} />
+        ) : (
+          <>
+            <div className="ov-form-grid">
+              <Field
+                label="Retention window (days)"
+                type="number"
+                icon="ui.calendar"
+                min="1"
+                placeholder="e.g. 365"
+                hint="Older entries are backed up to CSV, then removed. Blank keeps everything."
+                value={s.AUDIT_LOG_RETENTION_DAYS}
+                onChange={(e) => set({ ...s, AUDIT_LOG_RETENTION_DAYS: e.target.value })}
+              />
+              <Field
+                label="Backups kept"
+                type="number"
+                icon="ui.archive"
+                min="1"
+                hint="The oldest go after each sweep."
+                value={s.MAX_AUDIT_BACKUPS}
+                onChange={(e) => set({ ...s, MAX_AUDIT_BACKUPS: e.target.value })}
+              />
+            </div>
+            <InlineError text={error} onDismiss={() => setError("")} />
+            <div className="ov-form-actions">
+              <Btn kind="outlined" icon="ui.play" loading={running} onClick={handleRunNow}>
+                Run backup now
+              </Btn>
+              <Btn kind="filled" icon="ui.save" loading={saving} onClick={save}>
+                Save
+              </Btn>
+            </div>
+          </>
+        )}
+      </section>
 
-          <hr className="border-gray-200 dark:border-[var(--border-subtle)]" />
-
-          <div>
-            <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-              Max Backups Kept
-            </label>
-            <p className="text-sm text-gray-500 dark:text-[var(--text-tertiary)] mb-3">
-              Once this many CSV backups exist, the oldest are deleted after each sweep.
-            </p>
-            <input
-              type="number"
-              min="1"
-              value={settings.MAX_AUDIT_BACKUPS}
-              onChange={(e) => setSettings({ ...settings, MAX_AUDIT_BACKUPS: e.target.value })}
-              className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 shadow-xs focus:ring-brand-blue focus:border-brand-blue sm:text-sm w-32"
-            />
-          </div>
-        </div>
-        <div className="px-6 py-4 bg-gray-50 dark:bg-[var(--bg-canvas)] flex justify-between items-center">
-          <button
-            onClick={handleRunNow}
-            disabled={running}
-            className="text-sm font-medium text-brand-blue hover:text-blue-700 disabled:opacity-50"
-          >
-            {running ? "Running..." : "Run Backup Now"}
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={loading}
-            className="bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-          >
-            {loading ? "Saving..." : "Save"}
-          </button>
-        </div>
-      </div>
-
-      <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-        <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)]">
-          <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">Backups</h3>
-        </div>
-        <ul className="divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-          {backups.length === 0 ? (
-            <li className="px-6 py-4 text-sm text-gray-500 dark:text-[var(--text-tertiary)] italic">
-              No backups yet.
-            </li>
-          ) : (
-            backups.map((b) => (
-              <li key={b.filename} className="px-6 py-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm text-gray-900 dark:text-[var(--text-primary)] font-mono">{b.filename}</div>
-                  <div className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {new Date(b.createdAt).toLocaleString()} · {formatBytes(b.sizeBytes)}
-                  </div>
-                </div>
-                <a
-                  href={`${api.defaults.baseURL}/backups/${b.filename}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    api.get(`/backups/${b.filename}`, { responseType: "blob" }).then(({ data }) => {
-                      const url = window.URL.createObjectURL(data);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = b.filename;
-                      a.click();
-                      window.URL.revokeObjectURL(url);
-                    });
-                  }}
-                  className="text-sm text-brand-blue hover:text-blue-700 font-medium"
-                >
-                  Download
-                </a>
-              </li>
-            ))
-          )}
-        </ul>
-      </div>
+      <section className="ok-card">
+        <Head icon="ui.archive" tone="neutral" title="Backups" tools={<span className="ov-sub ok-num">{backups.length}</span>} />
+        {backupsError ? (
+          <ErrorState text="Couldn't list the backups." onRetry={loadBackups} />
+        ) : backups.length === 0 ? (
+          <Empty icon="ui.archive" text="No backups yet." />
+        ) : (
+          backups.map((b) => (
+            <div key={b.filename} className="ok-mini ov-wa-item">
+              <ChipIcon icon="field.f-file" tone="neutral" />
+              <span className="ok-grow ov-mini-txt">
+                <span className="ov-mono ok-ell">{b.filename}</span>
+                <span className="ov-sub">
+                  {new Date(b.createdAt).toLocaleString()} · {formatBytes(b.sizeBytes)}
+                </span>
+              </span>
+              <span className="end">
+                <IconBtn icon="ui.download" size="sm" label={`Download ${b.filename}`} tip="Download" onClick={() => download(b)} />
+              </span>
+            </div>
+          ))
+        )}
+      </section>
     </>
   );
 }
 
+/* ── Departments ──────────────────────────────────────────────────────── */
+
 function DepartmentsTab() {
+  const pop = usePop();
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState("");
   const [error, setError] = useState("");
   const [deletingDept, setDeletingDept] = useState(null);
   const [confirmText, setConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   const fetchDepartments = async () => {
+    setLoadError(false);
     try {
       const { data } = await api.get("/departments");
       setDepartments(data);
-    } catch (e) {
-      setError("Failed to load departments.");
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -536,15 +646,10 @@ function DepartmentsTab() {
       await api.post("/departments", { name: newName.trim() });
       setNewName("");
       await fetchDepartments();
-    } catch (e) {
-      setError(e.response?.data?.error || "Failed to add department.");
+      pop("Department added");
+    } catch (err) {
+      setError(err.response?.data?.error || "Failed to add department.");
     }
-  };
-
-  const startEdit = (d) => {
-    setEditingId(d.id);
-    setEditingName(d.name);
-    setError("");
   };
 
   const handleRename = async (id) => {
@@ -554,248 +659,174 @@ function DepartmentsTab() {
       await api.patch(`/departments/${id}`, { name: editingName.trim() });
       setEditingId(null);
       await fetchDepartments();
-    } catch (e) {
-      setError(e.response?.data?.error || "Failed to rename department.");
+      pop("Renamed");
+    } catch (err) {
+      setError(err.response?.data?.error || "Failed to rename department.");
     }
-  };
-
-  const handleDelete = (d) => {
-    setDeletingDept(d);
-    setConfirmText("");
   };
 
   const confirmDelete = async () => {
     if (!deletingDept) return;
     if (deletingDept.userCount > 0 && confirmText !== "Yes") return;
     setError("");
+    setDeleting(true);
     try {
       await api.delete(`/departments/${deletingDept.id}`);
       setDeletingDept(null);
       setConfirmText("");
       await fetchDepartments();
-    } catch (e) {
-      setError(e.response?.data?.error || "Failed to delete department.");
+      pop("Department deleted");
+    } catch (err) {
+      setDeletingDept(null);
+      setError(err.response?.data?.error || "Failed to delete department.");
+    } finally {
+      setDeleting(false);
     }
   };
 
   return (
-    <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-      <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)]">
-        <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">
-          Departments
-        </h3>
-        <p className="mt-1 text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-          Configure the department list users can be assigned to (Profile,
-          Registration, and Users &amp; Roles all pull from this list).
-        </p>
-      </div>
-
-      {error && (
-        <div className="px-6 py-3 bg-red-50 border-b border-red-100">
-          <p className="text-sm text-brand-red">{error}</p>
-        </div>
-      )}
-
-      <ul className="divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-        {loading ? (
-          <li className="px-6 py-4 text-sm text-gray-500 dark:text-[var(--text-tertiary)]">Loading...</li>
-        ) : departments.length === 0 ? (
-          <li className="px-6 py-4 text-sm text-gray-500 dark:text-[var(--text-tertiary)] italic">
-            No departments configured yet.
-          </li>
-        ) : (
-          departments.map((d) => (
-            <li key={d.id} className="px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+    <section className="ok-card">
+      <Head icon="object.org" tone="people" title="Departments" tools={<span className="ov-sub ok-num">{departments.length}</span>} />
+      <InlineError text={error} onDismiss={() => setError("")} />
+      {loading ? (
+        <Skeleton kind="row" n={4} />
+      ) : loadError ? (
+        <ErrorState text="Failed to load departments." onRetry={fetchDepartments} />
+      ) : departments.length === 0 ? (
+        <Empty icon="object.org" text="No departments yet. Users pick from this list." />
+      ) : (
+        departments.map((d) => (
+          <div key={d.id} className="ok-mini ov-wa-item">
+            <ChipIcon icon="object.org" tone="people" />
+            {editingId === d.id ? (
+              <Field
+                className="ok-grow"
+                aria-label={`New name for ${d.name}`}
+                autoFocus
+                value={editingName}
+                onChange={(e) => setEditingName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleRename(d.id);
+                  if (e.key === "Escape") setEditingId(null);
+                }}
+              />
+            ) : (
+              <span className="ok-grow ov-mini-txt">
+                <span className="ov-cell-main">{d.name}</span>
+                {typeof d.userCount === "number" && <span className="ov-sub">{d.userCount === 1 ? "1 user" : `${d.userCount} users`}</span>}
+              </span>
+            )}
+            <span className="end">
               {editingId === d.id ? (
-                <input
-                  type="text"
-                  autoFocus
-                  value={editingName}
-                  onChange={(e) => setEditingName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleRename(d.id)}
-                  className="border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-1.5 text-sm shadow-xs focus:ring-brand-blue focus:border-brand-blue flex-1 min-w-[140px] max-w-xs"
-                />
-              ) : (
-                <span className="text-sm text-gray-900 dark:text-[var(--text-primary)]">{d.name}</span>
-              )}
-              <div className="flex items-center space-x-2 shrink-0">
-                {editingId === d.id ? (
-                  <>
-                    <button
-                      onClick={() => handleRename(d.id)}
-                      className="text-brand-green hover:text-green-700 inline-flex"
-                      title="Save"
-                    >
-                      <Check className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => setEditingId(null)}
-                      className="text-gray-400 dark:text-[var(--text-tertiary)] hover:text-gray-600 dark:text-[var(--text-secondary)] inline-flex"
-                      title="Cancel"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => startEdit(d)}
-                      className="text-brand-blue hover:text-blue-700 inline-flex"
-                      title="Rename"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(d)}
-                      className="text-brand-red hover:text-red-700 inline-flex"
-                      title="Delete"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </>
-                )}
-              </div>
-            </li>
-          ))
-        )}
-      </ul>
-
-      <form onSubmit={handleAdd} className="px-6 py-4 bg-gray-50 dark:bg-[var(--bg-canvas)] flex gap-3">
-        <input
-          type="text"
-          placeholder="New department name..."
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          className="flex-1 border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-sm shadow-xs focus:ring-brand-blue focus:border-brand-blue"
-        />
-        <button
-          type="submit"
-          className="inline-flex items-center bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700"
-        >
-          <Plus className="h-4 w-4 mr-1" /> Add
-        </button>
-      </form>
-
-      {deletingDept && (
-        <div className="scrim" onClick={() => setDeletingDept(null)}>
-          <div className="modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-h">
-              <div className="mt grow text-brand-red flex items-center gap-2 font-semibold">
-                <Trash2 className="w-5 h-5 text-brand-red" />
-                Delete Department
-              </div>
-              <button onClick={() => setDeletingDept(null)} className="iconbtn" style={{ width: 32, height: 32 }}>
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="modal-b space-y-4">
-              {deletingDept.userCount > 0 ? (
                 <>
-                  <div className="p-3 text-sm rounded-sm bg-red-50 dark:bg-red-950/20 text-brand-red border border-red-200 dark:border-red-900/30">
-                    <p className="font-semibold mb-1">Warning: Active Users Affected</p>
-                    <p>
-                      There are <strong>{deletingDept.userCount}</strong> user(s) assigned to this department.
-                      Removing them will add them to the <strong>Unspecified</strong> department.
-                    </p>
-                  </div>
-                  <p className="text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-                    Are you sure you want to delete this department? Please type <strong>Yes</strong> to confirm.
-                  </p>
-                  <input
-                    type="text"
-                    placeholder='Type "Yes" to confirm'
-                    value={confirmText}
-                    onChange={(e) => setConfirmText(e.target.value)}
-                    className="w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-sm shadow-xs focus:ring-brand-blue focus:border-brand-blue"
-                  />
+                  <IconBtn icon="ui.close" size="sm" label="Cancel" onClick={() => setEditingId(null)} />
+                  <IconBtn icon="status.check" size="sm" label={`Save ${editingName || "name"}`} tip="Save" onClick={() => handleRename(d.id)} />
                 </>
               ) : (
-                <p className="text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-                  Are you sure you want to delete the department <strong>{deletingDept.name}</strong>?
-                </p>
+                <>
+                  <IconBtn
+                    icon="ui.edit"
+                    size="sm"
+                    label={`Rename ${d.name}`}
+                    tip="Rename"
+                    onClick={() => {
+                      setEditingId(d.id);
+                      setEditingName(d.name);
+                      setError("");
+                    }}
+                  />
+                  <IconBtn
+                    icon="ui.trash"
+                    size="sm"
+                    label={`Delete ${d.name}`}
+                    tip="Delete"
+                    onClick={() => {
+                      setDeletingDept(d);
+                      setConfirmText("");
+                    }}
+                  />
+                </>
               )}
-
-              <div className="flex justify-end gap-2 pt-4 animate-in fade-in zoom-in-95 duration-200" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                <button
-                  type="button"
-                  onClick={() => setDeletingDept(null)}
-                  className="btn btn-secondary px-4 py-2 text-sm rounded-sm border border-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={confirmDelete}
-                  disabled={deletingDept.userCount > 0 && confirmText !== "Yes"}
-                  className="bg-brand-red hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
+            </span>
           </div>
-        </div>
+        ))
       )}
-    </div>
+
+      <form onSubmit={handleAdd} className="ov-form-actions ov-dept-add">
+        <Field className="ok-grow" aria-label="New department name" placeholder="New department name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+        <Btn kind="filled" icon="ui.add" type="submit" disabled={!newName.trim()}>
+          Add
+        </Btn>
+      </form>
+
+      <Confirm
+        open={!!deletingDept}
+        verb="Delete"
+        object={deletingDept?.name}
+        text={
+          deletingDept?.userCount > 0
+            ? `${deletingDept.userCount} ${deletingDept.userCount === 1 ? "user moves" : "users move"} to Unspecified. Type Yes to confirm.`
+            : "This can’t be undone."
+        }
+        busy={deleting}
+        actionDisabled={deletingDept?.userCount > 0 && confirmText !== "Yes"}
+        onCancel={() => setDeletingDept(null)}
+        onConfirm={confirmDelete}
+      >
+        {deletingDept?.userCount > 0 && (
+          <Field label="Type Yes" placeholder="Yes" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" />
+        )}
+      </Confirm>
+    </section>
   );
 }
 
-const TAB_KEYS = ["policies", "departments", "alerts", "backups", "content", "integrations"];
+/* ── Page ─────────────────────────────────────────────────────────────── */
+
+const TABS = [
+  { value: "policies", label: "Policies", icon: "object.policy" },
+  { value: "departments", label: "Departments", icon: "object.org" },
+  { value: "alerts", label: "Alerts", icon: "ui.bell-ring" },
+  { value: "backups", label: "Backups", icon: "ui.archive" },
+  { value: "content", label: "Content", icon: "object.doc" },
+  { value: "integrations", label: "Integrations", icon: "object.connector" },
+];
+const TAB_KEYS = TABS.map((t) => t.value);
 
 export default function Settings() {
   // ?tab= lets notifications deep-link (e.g. API key alerts → Integrations).
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get("tab");
   const [tab, setTab] = useState(TAB_KEYS.includes(initialTab) ? initialTab : "policies");
+  // Follow a new ?tab= while already here (sidebar OS Integrations rows).
+  useEffect(() => {
+    if (TAB_KEYS.includes(initialTab)) setTab(initialTab);
+  }, [initialTab]);
 
   return (
-    // The Content tab's editor + live preview sit side by side, so it gets more width.
-    <div className={`${tab === "content" || tab === "integrations" ? "max-w-6xl" : "max-w-4xl"} mx-auto`}>
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-[var(--text-primary)]">Global Settings</h1>
-        <p className="mt-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-          Configure global organizational policies and thresholds.
-        </p>
+    <div className="page ov-mpage">
+      <div className="page-inner">
+        <Tabs idBase="settings" label="Settings" items={TABS} value={tab} onChange={setTab} />
+        <TabPanel idBase="settings" value={tab} className="ov-form-stack ov-tabpanel">
+          {tab === "policies" ? (
+            <>
+              <PoliciesTab />
+              <SignInBlocksCard />
+              <MfaResetCard />
+            </>
+          ) : tab === "departments" ? (
+            <DepartmentsTab />
+          ) : tab === "backups" ? (
+            <BackupsTab />
+          ) : tab === "content" ? (
+            <ContentTab />
+          ) : tab === "integrations" ? (
+            <IntegrationsTab />
+          ) : (
+            <AlertsTab />
+          )}
+        </TabPanel>
       </div>
-
-      <div className="border-b border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-        <nav className="-mb-px flex space-x-8">
-          {[
-            { key: "policies", label: "Policies" },
-            { key: "departments", label: "Departments" },
-            { key: "alerts", label: "Alerts" },
-            { key: "backups", label: "Backups" },
-            { key: "content", label: "Content" },
-            { key: "integrations", label: "Integrations" },
-          ].map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`whitespace-nowrap py-3 px-1 border-b-2 font-medium text-sm ${
-                tab === t.key
-                  ? "border-brand-blue text-brand-blue"
-                  : "border-transparent text-gray-500 dark:text-[var(--text-tertiary)] hover:text-gray-700 dark:text-[var(--text-secondary)] hover:border-gray-300 dark:border-[var(--border-default)]"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-      </div>
-
-      {tab === "policies" ? (
-        <PoliciesTab />
-      ) : tab === "departments" ? (
-        <DepartmentsTab />
-      ) : tab === "backups" ? (
-        <BackupsTab />
-      ) : tab === "content" ? (
-        <ContentTab />
-      ) : tab === "integrations" ? (
-        <IntegrationsTab />
-      ) : (
-        <AlertsTab />
-      )}
     </div>
   );
 }

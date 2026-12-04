@@ -13,8 +13,8 @@
  */
 import { createHash, randomBytes } from "crypto";
 import type { Request } from "express";
-import { verifySync } from "otplib";
 import { prisma, Prisma, ApiKey } from "../lib/prismaClient";
+import { checkTotp } from "./mfaGuard";
 import { writeAudit, writeAuditSafe } from "./audit";
 import { notifyAdmins } from "./notifications";
 
@@ -127,19 +127,13 @@ function inferExpiryDays(k: Pick<ApiKey, "createdAt" | "expiresAt">): ExpiryDays
 
 // ─── Step-up (fresh TOTP code) ──────────────────────────────────────────
 
-const STEP_UP_REPLAY_MS = 90 * 1000;
-const usedCodes = new Map<string, number>(); // `${userId}:${code}` -> expiry (ms)
-
 /**
- * Verifies a current authenticator code for the acting admin. A code that
- * already passed in the last 90 s is rejected even if still in its TOTP
- * window. Failures write API_KEY_STEPUP_FAILED. Rate limited by
- * apiKeyStepUpLimiter at the route.
+ * Verifies a current authenticator code for the acting admin through
+ * services/mfaGuard.ts (replay refused for 90 s, per-account lockout).
+ * Failures write API_KEY_STEPUP_FAILED, which also counts against the IP.
+ * Rate limited by apiKeyStepUpLimiter at the route.
  */
 export async function verifyStepUp(actor: KeyActor, rawCode: unknown, req: Request): Promise<void> {
-  const now = Date.now();
-  for (const [k, exp] of usedCodes) if (exp <= now) usedCodes.delete(k);
-
   const fail = async (reason: "BAD_CODE" | "REPLAY" | "MFA_NOT_ENABLED") => {
     await writeAuditSafe({
       action: "API_KEY_STEPUP_FAILED",
@@ -160,21 +154,12 @@ export async function verifyStepUp(actor: KeyActor, rawCode: unknown, req: Reque
   });
   if (!user?.mfaEnabled || !user.mfaSecret) return fail("MFA_NOT_ENABLED");
 
-  const code = typeof rawCode === "string" ? rawCode.trim() : "";
-  if (!/^\d{6}$/.test(code)) return fail("BAD_CODE");
-
-  const replayKey = `${actor.id}:${code}`;
-  if (usedCodes.has(replayKey)) return fail("REPLAY");
-
-  let valid = false;
-  try {
-    valid = verifySync({ token: code, secret: user.mfaSecret }).valid;
-  } catch {
-    valid = false;
-  }
-  if (!valid) return fail("BAD_CODE");
-
-  usedCodes.set(replayKey, now + STEP_UP_REPLAY_MS);
+  // Shared guard (services/mfaGuard.ts): decrypts the stored secret, and
+  // gives the step-up the same per-account lockout and DB-backed replay
+  // protection as sign-in.
+  const check = await checkTotp(actor.id, rawCode, user.mfaSecret);
+  if (check === "replay") return fail("REPLAY");
+  if (check !== "ok") return fail("BAD_CODE");
 }
 
 // ─── Queries ────────────────────────────────────────────────────────────

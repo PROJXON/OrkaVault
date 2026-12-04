@@ -1,35 +1,33 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, Check, ChevronRight, Copy, KeyRound, Lock, Search } from "lucide-react";
 import api, { API_BASE_URL } from "../../lib/api";
 import { useAuth } from "../../lib/authContext";
 import ContentMarkdown from "../../components/ContentMarkdown";
 import DocsArticle from "../../components/documentation/DocsArticle";
+import { Btn, Empty, ErrorState, Field, Icon, SearchBox, Skeleton, Tag, usePop } from "../../components/kit";
 
-// /docs/api (Phase 4d). ADMIN only. The role check below is UX; the real
-// gate is GET /api/docs/rest-api, which is also where the text lives,
-// so none of it is in the public JS bundle. The audit action catalog is
-// served from backend config/auditActions.ts, so it always matches the code.
+// /docs/api (Phase 4d; V2 Phase 11). ADMIN only. The role check below is UX;
+// the real gate is GET /api/docs/rest-api, which is also where the text
+// lives, so none of it is in the public JS bundle. The audit action catalog
+// is served from backend config/auditActions.ts, so it always matches the code.
 
 const ENDPOINT = `${API_BASE_URL}/external/v1/audit`;
 const CATALOG_ID = "audit-action-catalog";
 
 function CopyButton({ text }) {
-  const [copied, setCopied] = useState(false);
+  const pop = usePop();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      pop("Copied");
     } catch {
-      setCopied(false);
+      pop("Couldn't copy", { kind: "failed" });
     }
   };
   return (
-    <button type="button" onClick={copy} className="btn btn-secondary btn-sm shrink-0">
-      {copied ? <Check width={14} height={14} /> : <Copy width={14} height={14} />}
-      {copied ? "Copied" : "Copy"}
-    </button>
+    <Btn kind="outlined" size="sm" icon="ui.copy" onClick={copy}>
+      Copy
+    </Btn>
   );
 }
 
@@ -58,29 +56,16 @@ function ActionCatalog({ groups }) {
         Every value of <code>action</code>, generated from the server's code. Metadata lists field names and what
         they hold; no field ever contains a secret.
       </p>
-      <div className="flex flex-col sm:flex-row gap-2 mb-3">
-        <label className="relative flex-1">
-          <span className="sr-only">Search actions</span>
-          <Search width={16} height={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
-          <input
-            type="search"
-            className="input pl-9"
-            placeholder="Search actions, descriptions or fields"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <label className="sm:w-56">
-          <span className="sr-only">Category</span>
-          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">All categories</option>
-            {groups.map((g) => (
-              <option key={g.category} value={g.category}>
-                {g.category}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="ov-catalog-filters">
+        <SearchBox placeholder="Search actions, descriptions or fields" value={query} onChange={setQuery} />
+        <Field
+          type="select"
+          aria-label="Category"
+          value={category}
+          placeholder="All categories"
+          options={groups.map((g) => g.category)}
+          onChange={(e) => setCategory(e.target.value)}
+        />
       </div>
       <p className="legal-meta" aria-live="polite">
         {shown.length} of {rows.length} actions
@@ -101,17 +86,17 @@ function ActionCatalog({ groups }) {
                 <td>
                   <code>{r.action}</code>
                 </td>
-                <td className="whitespace-nowrap">{r.category}</td>
+                <td className="ov-nowrap">{r.category}</td>
                 <td>{r.description}</td>
                 <td>
                   {Object.keys(r.metadata).length === 0 ? (
-                    <span className="text-[var(--text-tertiary)]">—</span>
+                    <span className="ov-sub">–</span>
                   ) : (
-                    <div className="flex flex-col gap-1">
+                    <div className="ov-meta-list">
                       {Object.entries(r.metadata).map(([k, v]) => (
                         <div key={k}>
                           <code>{k}</code>
-                          {v && <span className="text-[var(--text-tertiary)]">: {v}</span>}
+                          {v && <span className="ov-sub ov-inline">: {v}</span>}
                         </div>
                       ))}
                     </div>
@@ -121,8 +106,8 @@ function ActionCatalog({ groups }) {
             ))}
             {shown.length === 0 && (
               <tr>
-                <td colSpan={4} className="text-center text-[var(--text-tertiary)]">
-                  No actions match.
+                <td colSpan={4}>
+                  <Empty icon="ui.filter" text="No actions match." />
                 </td>
               </tr>
             )}
@@ -174,33 +159,22 @@ export default function RestApiDocs() {
     [state.data],
   );
 
-  const breadcrumb = (
-    <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-1 text-sm text-[var(--text-tertiary)]">
-      <Link to="/docs" className="hover:text-[var(--brand-text)]">Documentation</Link>
-      <ChevronRight width={14} height={14} className="shrink-0" />
-      <span className="text-[var(--text-secondary)]">REST API</span>
-    </nav>
-  );
-
   if (state.status !== "ready") {
     return (
-      <div className="max-w-3xl mx-auto">
-        {breadcrumb}
-        <div className="card p-8 text-center">
-          {state.status === "loading" && <p className="text-[var(--text-secondary)]">Loading…</p>}
+      <div className="page ov-mpage">
+        <div className="page-inner">
+          {state.status === "loading" && (
+            <section className="ok-card">
+              <Skeleton kind="row" n={4} />
+            </section>
+          )}
           {state.status === "forbidden" && (
-            <>
-              <Lock width={28} height={28} className="mx-auto mb-3 text-[var(--text-tertiary)]" />
-              <h1 className="text-xl font-bold text-[var(--text-primary)]">Admins only</h1>
-              <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                The REST API documentation is available to OrkaVault administrators.
-              </p>
-            </>
+            <section className="ok-card">
+              <Empty icon="ui.lock" text="Admins only. The REST API documentation is for OrkaVault administrators." />
+            </section>
           )}
           {state.status === "error" && (
-            <p className="text-[var(--text-secondary)]">
-              {state.error || "The documentation couldn't be loaded. Check your connection and reload the page."}
-            </p>
+            <ErrorState text={state.error || "The documentation couldn't be loaded."} />
           )}
         </div>
       </div>
@@ -209,64 +183,46 @@ export default function RestApiDocs() {
 
   const { data } = state;
 
-  const header = (
+  const tools = (
     <>
-      {breadcrumb}
-      <div className="mb-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-bold text-[var(--text-primary)]">REST API</h1>
-          <span className="badge-pill">{data.apiVersion}</span>
-          <span className="badge-pill">Read-only</span>
-        </div>
-        <p className="mt-2 text-sm text-[var(--text-secondary)]">
-          Audit log access for security-monitoring applications PROJXON authorizes.
-        </p>
-      </div>
+      <Tag icon="ui.lock">Read-only</Tag>
+      <Tag tone="brand">{data.apiVersion}</Tag>
+      <Btn as={Link} to="/legal/terms#api" kind="text" size="sm" icon="object.policy">
+        Terms: API keys
+      </Btn>
+      <Btn as={Link} to="/settings?tab=integrations" kind="filled" size="sm" icon="ui.key">
+        Generate a key
+      </Btn>
+    </>
+  );
 
+  const before = (
+    <>
       {!data.externalApiEnabled && (
-        <div role="status" className="legal-draft mt-0 mb-4">
-          <AlertTriangle width={18} height={18} className="shrink-0 mt-0.5" />
-          <span>
-            <strong>The external API is currently disabled on this server.</strong> Every request returns 404 until
-            it is switched on.
-          </span>
+        <div role="status" className="ov-note tone-warning">
+          <p className="ov-note-h">
+            <Icon name="status.attention" size={16} />
+            The external API is currently disabled on this server.
+          </p>
+          <span>Every request returns 404 until it is switched on.</span>
         </div>
       )}
-
-      <div className="card p-4 mb-6 flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)] shrink-0 sm:w-20">
-            Base URL
-          </span>
-          <code className="flex-1 min-w-0 font-mono text-sm text-[var(--text-primary)] bg-[var(--bg-muted)] rounded px-2 py-1.5 break-all">
-            {ENDPOINT}
-          </code>
-          <CopyButton text={ENDPOINT} />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/settings?tab=integrations" className="btn btn-primary btn-sm">
-            <KeyRound width={14} height={14} />
-            Generate a key
-          </Link>
-          <Link to="/legal/terms#api" className="btn btn-ghost btn-sm">
-            Terms of Use: API keys and integrations
-          </Link>
-        </div>
-      </div>
+      <section className="ok-card ov-baseurl">
+        <span className="ok-kicker">Base URL</span>
+        <code className="ov-baseurl-v">{ENDPOINT}</code>
+        <CopyButton text={ENDPOINT} />
+      </section>
     </>
   );
 
   return (
     <DocsArticle
       bodyKey={`rest-api@${data.apiVersion}`}
-      header={header}
+      tools={tools}
+      before={before}
       aside={
         <li>
-          <Link
-            to={{ hash: CATALOG_ID }}
-            replace
-            className="block py-0.5 text-[var(--text-secondary)] hover:text-[var(--brand-text)]"
-          >
+          <Link to={{ hash: CATALOG_ID }} replace>
             Audit action catalog
           </Link>
         </li>

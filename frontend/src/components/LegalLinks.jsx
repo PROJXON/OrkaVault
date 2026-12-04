@@ -17,14 +17,14 @@ import { isDesktopApp, openConsentSettings } from "../lib/consent";
 export function InlineLegalLink({ to, children }) {
   const newTab = isDesktopApp() ? {} : { target: "_blank", rel: "noopener noreferrer" };
   return (
-    <Link to={to} className="text-brand-blue hover:underline" {...newTab}>
+    <Link to={to} className="ov-inline-link" {...newTab}>
       {children}
     </Link>
   );
 }
 
 export default function LegalLinks({ className, showCookieSettings = true, onNavigate }) {
-  const linkClass = "hover:text-[var(--brand-text)] hover:underline";
+  const linkClass = "ov-legal-link";
   const items = [
     <Link key="terms" to="/legal/terms" className={linkClass} onClick={onNavigate}>Terms</Link>,
     <Link key="privacy" to="/legal/privacy" className={linkClass} onClick={onNavigate}>Privacy</Link>,
@@ -41,7 +41,7 @@ export default function LegalLinks({ className, showCookieSettings = true, onNav
   return (
     <nav
       aria-label="Legal"
-      className={clsx("legal-links flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-tertiary)]", className)}
+      className={clsx("legal-links flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3", className)}
     >
       {items.map((item, i) => (
         <React.Fragment key={item.key}>

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { X } from "lucide-react";
 import api from "../lib/api";
+import { Check, ErrorState, Field, Popout } from "./kit";
+import { formatPlatformType } from "../pages/vault/vaultUtils";
 
 export default function RequestModal({ isOpen, onClose, account, onSuccess, prefill }) {
   const [requestType, setRequestType] = useState("VIEW_90S");
@@ -47,89 +48,65 @@ export default function RequestModal({ isOpen, onClose, account, onSuccess, pref
   };
 
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-h">
-          <div className="grow">
-            <div className="mt">Request Access</div>
-            <div className="ms">{account.name} · {account.platformType}</div>
-          </div>
-          <button className="iconbtn" style={{ width: 32, height: 32 }} onClick={onClose}>
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <Popout
+      open
+      onClose={onClose}
+      title="Request access"
+      hint={`${account.name} · ${formatPlatformType(account.platformType)}`}
+      icon="ui.key"
+      onSubmit={handleSubmit}
+      action="Submit request"
+      actionIcon="ui.send"
+      actionLoading={loading}
+      dismissable={!loading}
+    >
+      <div className="ok-stack">
+        {error && <ErrorState text={error} />}
 
-        <form onSubmit={handleSubmit}>
-          <div className="modal-b">
-            {error && (
-              <div className="p-3 text-sm rounded-sm" style={{ color: "var(--error-text)", background: "var(--error-subtle)", border: "1px solid var(--error-border)" }}>
-                {error}
-              </div>
-            )}
-
-            <div className="field">
-              <span className="field-label">Access Duration</span>
-              <select className="select" value={requestType} onChange={(e) => setRequestType(e.target.value)}>
-                <option value="VIEW_90S">Single View (90 seconds)</option>
-                <option value="TEMP_24H">Temporary (24 Hours)</option>
-                <option value="ONGOING">Ongoing Assignment</option>
-              </select>
-            </div>
-
-            <div className="field">
-              <span className="field-label">Business Justification</span>
-              <textarea
-                className="textarea"
-                required
-                rows={3}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Why do you need access to this credential?"
-              />
-            </div>
-
-            <div className="field">
-              <span className="field-label">Device Name</span>
-              <input
-                className="input"
-                type="text"
-                required
-                value={deviceName}
-                onChange={(e) => setDeviceName(e.target.value)}
-                placeholder="e.g. MacBook Pro, iPhone 14"
-              />
-            </div>
-
-            <div className="field">
-              <span className="field-label">Location</span>
-              <input
-                className="input"
-                type="text"
-                required
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="e.g. New York, NY"
-              />
-            </div>
-
-            <label className="flex items-center gap-2 text-sm" style={{ color: "var(--text-primary)" }}>
-              <input
-                type="checkbox"
-                checked={internationalAccessRequested}
-                onChange={(e) => setInternationalAccessRequested(e.target.checked)}
-                className="h-4 w-4 rounded-sm"
-                style={{ accentColor: "var(--brand)" }}
-              />
-              Requires International Access
-            </label>
-          </div>
-
-          <div className="modal-f">
-            <button type="button" onClick={onClose} className="btn btn-secondary">Cancel</button>
-            <button type="submit" disabled={loading} className="btn btn-primary">Submit Request</button>
-          </div>
-        </form>
+        <Field
+          label="Access duration"
+          type="select"
+          icon="ui.timer"
+          value={requestType}
+          onChange={(e) => setRequestType(e.target.value)}
+          options={[
+            { value: "VIEW_90S", label: "Single view (90 seconds)" },
+            { value: "TEMP_24H", label: "Temporary (24 hours)" },
+            { value: "ONGOING", label: "Ongoing assignment" },
+          ]}
+        />
+        <Field
+          label="Business justification"
+          type="textarea"
+          icon="ui.comment"
+          required
+          rows={3}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="Why do you need access to this credential?"
+        />
+        <Field
+          label="Device name"
+          icon="ui.phone-screen"
+          required
+          value={deviceName}
+          onChange={(e) => setDeviceName(e.target.value)}
+          placeholder="e.g. MacBook Pro, iPhone 14"
+        />
+        <Field
+          label="Location"
+          icon="ui.place"
+          required
+          value={location}
+          onChange={(e) => setLocation(e.target.value)}
+          placeholder="e.g. New York, NY"
+        />
+        <Check
+          label="Requires international access"
+          checked={internationalAccessRequested}
+          onChange={setInternationalAccessRequested}
+        />
       </div>
-    </div>
+    </Popout>
   );
 }

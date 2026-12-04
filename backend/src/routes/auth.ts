@@ -5,13 +5,18 @@ import { Router, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { webcrypto } from "crypto";
-import { generateSecret, generateURI, verifySync } from "otplib";
+import { generateSecret, generateURI } from "otplib";
+import { checkTotp, TOTP_ERRORS } from "../services/mfaGuard";
+import { encryptMfaSecret } from "../services/mfaCrypto";
+import { ipBlockGuard } from "../services/authThrottle";
 import { prisma } from "../lib/prismaClient";
 import {
   requireAuth,
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
+  isTokenRevoked,
+  hasCurrentMfa,
   AuthenticatedRequest,
   JwtPayload,
   JWT_SECRET,
@@ -22,7 +27,7 @@ import { OAuth2Client } from "google-auth-library";
 import { asString, clientIp } from "../utils/reqValue";
 import { issueCsrfToken, clearCsrfCookie } from "../middleware/csrf";
 import { authLimiter } from "../middleware/rateLimit";
-import { writeAuditSafe, attemptedEmail } from "../services/audit";
+import { writeAudit, writeAuditSafe, attemptedEmail } from "../services/audit";
 import type { AuditAction } from "../config/auditActions";
 import {
   pendingAcceptances,
@@ -56,7 +61,7 @@ function setAuthCookies(res: Response, payload: JwtPayload) {
 router.get("/csrf", issueCsrfToken);
 
 // POST /api/auth/register
-router.post("/register", authLimiter, async (req: Request, res: Response) => {
+router.post("/register", ipBlockGuard, authLimiter, async (req: Request, res: Response) => {
   const { name, email, password, department, startDate, googleId, avatarUrl, acceptedVersions } = req.body;
   if (!name || !email || !password || !department || !startDate) {
     res
@@ -172,7 +177,7 @@ router.post("/register", authLimiter, async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/login
-router.post("/login", authLimiter, async (req: Request, res: Response) => {
+router.post("/login", ipBlockGuard, authLimiter, async (req: Request, res: Response) => {
   const { email, password } = req.body;
   if (!email || !password) {
     res.status(400).json({ error: "Email and password are required." });
@@ -283,6 +288,10 @@ router.post("/refresh", authLimiter, async (req: Request, res: Response) => {
       res.status(401).json({ error: "User not found or inactive." });
       return;
     }
+    if (isTokenRevoked(decoded as JwtPayload & { iat?: number }, user)) {
+      res.status(401).json({ error: "Your session has ended. Please sign in again." });
+      return;
+    }
     const payload: JwtPayload = {
       userId: user.id,
       email: user.email,
@@ -296,7 +305,7 @@ router.post("/refresh", authLimiter, async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/google
-router.post("/google", authLimiter, async (req: Request, res: Response) => {
+router.post("/google", ipBlockGuard, authLimiter, async (req: Request, res: Response) => {
   const { credential } = req.body;
   if (!credential) {
     res.status(400).json({ error: "Google credential required." });
@@ -483,15 +492,23 @@ router.get("/setup-status", async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/auth/mfa/setup
+// POST /api/auth/mfa/setup — first enrollment, or the re-enrollment an admin
+// required. The new secret waits in mfaPendingSecret until /mfa/enable
+// verifies a code from it, so the active factor (mfaSecret) is never
+// replaced by starting a setup. Refused while MFA is on and current: an
+// open session must not be able to swap the second factor.
 router.post("/mfa/setup", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  if (hasCurrentMfa(req.user!)) {
+    res.status(400).json({ error: "MFA is already enabled." });
+    return;
+  }
   try {
     const secret = generateSecret();
     const otpauth = generateURI({ secret, label: req.user!.email, issuer: "OrkaVault" });
 
     await prisma.user.update({
       where: { id: req.user!.id },
-      data: { mfaSecret: secret },
+      data: { mfaPendingSecret: encryptMfaSecret(req.user!.id, secret) },
     });
 
     res.json({ secret, otpauth });
@@ -502,7 +519,7 @@ router.post("/mfa/setup", requireAuth, async (req: AuthenticatedRequest, res: Re
 });
 
 // POST /api/auth/mfa/enable
-router.post("/mfa/enable", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+router.post("/mfa/enable", ipBlockGuard, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const { code } = req.body;
   if (!code) {
     res.status(400).json({ error: "Verification code is required." });
@@ -514,26 +531,48 @@ router.post("/mfa/enable", requireAuth, async (req: AuthenticatedRequest, res: R
       where: { id: req.user!.id },
     });
 
-    if (!user || !user.mfaSecret) {
+    if (!user) {
+      res.status(400).json({ error: "MFA setup has not been initiated." });
+      return;
+    }
+    if (hasCurrentMfa(user)) {
+      res.status(400).json({ error: "MFA is already enabled." });
+      return;
+    }
+    if (!user.mfaPendingSecret) {
       res.status(400).json({ error: "MFA setup has not been initiated." });
       return;
     }
 
-    const verified = verifySync({
-      token: code,
-      secret: user.mfaSecret,
-    }).valid;
-
-    if (!verified) {
-      res.status(400).json({ error: "Invalid verification code." });
+    const check = await checkTotp(user.id, code, user.mfaPendingSecret);
+    if (check !== "ok") {
+      await writeAuditSafe({
+        action: "MFA_ENABLE_FAILED",
+        userId: user.id,
+        actorEmail: user.email,
+        metadata: { reason: check.toUpperCase(), reenrollment: user.mfaResetRequired },
+        req,
+      });
+      res.status(check === "locked" ? 429 : 400).json({ error: TOTP_ERRORS[check] });
       return;
     }
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { mfaEnabled: true },
+    const wasReset = user.mfaResetRequired;
+    const pendingSecret = user.mfaPendingSecret;
+    await prisma.$transaction(async (tx) => {
+      // After a forced reset, also drop any remembered device that slipped in
+      // while the reset was pending (e.g. registered in the same instant the
+      // admin pressed the button), so no device outlives the old secret.
+      if (wasReset) await tx.mfaDevice.deleteMany({ where: { userId: user.id } });
+      await tx.user.update({
+        where: { id: user.id },
+        data: { mfaSecret: pendingSecret, mfaPendingSecret: null, mfaEnabled: true, mfaResetRequired: false },
+      });
+      await writeAudit(
+        { action: wasReset ? "MFA_REENROLLED" : "MFA_ENABLED", userId: user.id, actorEmail: user.email, req },
+        tx,
+      );
     });
-    await writeAuditSafe({ action: "MFA_ENABLED", userId: user.id, actorEmail: user.email, req });
 
     res.json({ message: "MFA enabled successfully." });
   } catch (error) {
@@ -543,7 +582,7 @@ router.post("/mfa/enable", requireAuth, async (req: AuthenticatedRequest, res: R
 });
 
 // POST /api/auth/mfa/disable
-router.post("/mfa/disable", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+router.post("/mfa/disable", ipBlockGuard, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const { code } = req.body;
   if (!code) {
     res.status(400).json({ error: "Verification code is required." });
@@ -560,14 +599,16 @@ router.post("/mfa/disable", requireAuth, async (req: AuthenticatedRequest, res: 
       return;
     }
 
-    const verified = verifySync({
-      token: code,
-      secret: user.mfaSecret,
-    }).valid;
-
-    if (!verified) {
-      await writeAuditSafe({ action: "MFA_DISABLE_FAILED", userId: user.id, actorEmail: user.email, req });
-      res.status(400).json({ error: "Invalid verification code." });
+    const check = await checkTotp(user.id, code, user.mfaSecret);
+    if (check !== "ok") {
+      await writeAuditSafe({
+        action: "MFA_DISABLE_FAILED",
+        userId: user.id,
+        actorEmail: user.email,
+        metadata: { reason: check.toUpperCase() },
+        req,
+      });
+      res.status(check === "locked" ? 429 : 400).json({ error: TOTP_ERRORS[check] });
       return;
     }
 
@@ -575,7 +616,7 @@ router.post("/mfa/disable", requireAuth, async (req: AuthenticatedRequest, res: 
       prisma.mfaDevice.deleteMany({ where: { userId: user.id } }),
       prisma.user.update({
         where: { id: user.id },
-        data: { mfaEnabled: false, mfaSecret: null },
+        data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null },
       }),
     ]);
     await writeAuditSafe({ action: "MFA_DISABLED", userId: user.id, actorEmail: user.email, req });
@@ -588,7 +629,7 @@ router.post("/mfa/disable", requireAuth, async (req: AuthenticatedRequest, res: 
 });
 
 // POST /api/auth/mfa/verify
-router.post("/mfa/verify", authLimiter, async (req: Request, res: Response) => {
+router.post("/mfa/verify", ipBlockGuard, authLimiter, async (req: Request, res: Response) => {
   const { tempToken, totpCode, signature, mfaDeviceId, deviceName, publicKey } = req.body;
 
   if (!tempToken) {
@@ -632,6 +673,19 @@ router.post("/mfa/verify", authLimiter, async (req: Request, res: Response) => {
       return;
     }
 
+    // A password check made before a forced sign-out doesn't carry over.
+    if (isTokenRevoked(decoded, user)) {
+      await writeAuditSafe({
+        action: "LOGIN_FAILED",
+        userId: user.id,
+        actorEmail: user.email,
+        metadata: { method, reason: "SESSION_REVOKED" },
+        req,
+      });
+      res.status(401).json({ error: "Your sign-in expired. Please sign in again." });
+      return;
+    }
+
     const failMfa = (reason: string) =>
       writeAuditSafe({
         action: "LOGIN_FAILED",
@@ -652,6 +706,14 @@ router.post("/mfa/verify", authLimiter, async (req: Request, res: Response) => {
     if (signature) {
       if (!mfaDeviceId) {
         res.status(400).json({ error: "Device ID is required for signature verification." });
+        return;
+      }
+
+      // While a forced reset is pending, the current code is the only way
+      // in: no remembered device, not even one that slipped past the reset.
+      if (user.mfaResetRequired) {
+        await failMfa("DEVICE_DURING_RESET");
+        res.status(401).json({ error: "Enter the code from your authenticator app." });
         return;
       }
 
@@ -720,20 +782,19 @@ router.post("/mfa/verify", authLimiter, async (req: Request, res: Response) => {
         return;
       }
 
-      const verified = verifySync({
-        token: totpCode,
-        secret: user.mfaSecret,
-      }).valid;
-
-      if (!verified) {
-        await failMfa("BAD_CODE");
-        res.status(401).json({ error: "Invalid verification code." });
+      const check = await checkTotp(user.id, totpCode, user.mfaSecret);
+      if (check !== "ok") {
+        await failMfa(check === "bad" ? "BAD_CODE" : check === "replay" ? "CODE_REPLAYED" : "MFA_LOCKED");
+        res.status(check === "locked" ? 429 : 401).json({ error: TOTP_ERRORS[check] });
         return;
       }
 
       let responseDeviceId: string | undefined = undefined;
 
-      if (deviceName && publicKey) {
+      // No remembering devices while an admin-forced reset is pending: the
+      // code just used came from the secret being replaced, and the device
+      // would outlive that secret.
+      if (deviceName && publicKey && !user.mfaResetRequired) {
         const newDevice = await prisma.mfaDevice.create({
           data: {
             userId: user.id,

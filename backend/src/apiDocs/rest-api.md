@@ -267,4 +267,6 @@ Use of the API and of API keys is governed by the [Terms of Use, API keys and in
 
 ## Changelog {#changelog}
 
+- **v1 (2026-12-03):** new "Authentication" actions: `MFA_RESET_FORCED` (an admin required every user to enroll a new MFA secret; all sessions signed out, remembered devices removed), `MFA_REENROLLED` (a user completed that re-enrollment), `MFA_ENABLE_FAILED` (wrong code while finishing MFA setup) and `MFA_RESET_STEPUP_FAILED` (wrong authenticator code on the admin reset). `LOGIN_FAILED` has new `reason` values: `CODE_REPLAYED`, `MFA_LOCKED`, `SESSION_REVOKED`, `DEVICE_DURING_RESET`. `MFA_DISABLE_FAILED` now carries a `reason`. Also new: `AUTH_IP_BLOCKED` (an IP was blocked from signing in after repeated failures; metadata `ip`, `minutes`, `strike`, `lastReason`) and `AUTH_BLOCK_CLEARED` (an admin lifted a block). No change to the endpoints or the response shape.
+- **v1 (2026-12-03):** two new actions in the new "Workspace monitoring" category: `WORKSPACE_ALERT_ACKNOWLEDGED` and `WORKSPACE_ALERTS_BULK_ACKNOWLEDGED` (an admin acknowledged flagged Google Workspace events). No change to the endpoints or the response shape.
 - **v1 (2026-11-13):** initial release.

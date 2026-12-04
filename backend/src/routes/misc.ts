@@ -8,6 +8,8 @@ import {
   requireRole,
   isAccountInManagerScope,
   verifyAccessToken,
+  isTokenRevoked,
+  hasCurrentMfa,
   JwtPayload,
   AuthenticatedRequest,
 } from "../middleware/auth";
@@ -19,6 +21,8 @@ import { hasPendingAcceptances } from "../services/legalAcceptance";
 import { asString } from "../utils/reqValue";
 import { cspReportLimiter } from "../middleware/rateLimit";
 import { writeAudit } from "../services/audit";
+import { isWorkspaceMonitoringConfigured } from "../services/googleWorkspace";
+import { EXTERNAL_API_ENABLED } from "../services/apiKeys";
 
 const router = Router();
 
@@ -165,12 +169,13 @@ router.get(
     }
 
     const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
-    if (!user || !user.active) {
+    if (!user || !user.active || isTokenRevoked(decoded as JwtPayload & { iat?: number }, user)) {
       res.status(401).end();
       return;
     }
-    // Same gates requireAuth applies: pending policy acceptance, then MFA setup.
-    if (!user.mfaEnabled || (await hasPendingAcceptances(user.id))) {
+    // Same gates requireAuth applies: pending policy acceptance, then MFA
+    // setup (incl. an admin-forced re-enrollment).
+    if (!hasCurrentMfa(user) || (await hasPendingAcceptances(user.id))) {
       res.status(403).end();
       return;
     }
@@ -249,6 +254,33 @@ router.get(
   },
 );
 
+// ─── OS INTEGRATIONS STATUS ─────────────────────────────────────────────
+
+// GET /api/integrations-status — which outside connections are live [ADMIN]
+// Feeds the sidebar's "OS Integrations" row (Phase 7). Booleans only: never
+// return webhook URLs, key paths or env values. Read-only, so no audit row.
+// "warn" is reserved for later (e.g. the last Workspace sync failed).
+router.get(
+  "/integrations-status",
+  requireAuth,
+  requireRole("ADMIN"),
+  async (_req: AuthenticatedRequest, res: Response) => {
+    const hooks = await prisma.organizationPolicy.findMany({
+      where: { name: { in: ["DISCORD_WEBHOOK_URL", "GCHAT_WEBHOOK_URL"] } },
+      select: { name: true, enabled: true, value: true },
+    });
+    // Same rule webhookAlerts.sendChatAlert uses to decide a hook is live.
+    const live = (name: string) =>
+      hooks.some((h) => h.name === name && h.enabled && !!h.value) ? "ok" : "off";
+    res.json({
+      workspace: isWorkspaceMonitoringConfigured() ? "ok" : "off",
+      discord: live("DISCORD_WEBHOOK_URL"),
+      gchat: live("GCHAT_WEBHOOK_URL"),
+      externalAuditApi: EXTERNAL_API_ENABLED ? "ok" : "off",
+    });
+  },
+);
+
 // ─── HEALTH ─────────────────────────────────────────────────────────────
 
 // GET /api/health/scores — all accounts with health scores [ADMIN]
@@ -303,6 +335,14 @@ router.post(
 
       if (!entryTypeRules(account.entryType).scoresHealth) {
         res.status(400).json({ error: "Secure notes don't have a password to score." });
+        return;
+      }
+
+      // "Sign in via Google Account" entries have no stored password
+      // (secretRef "SSO_ONLY"): fetching it threw and the re-score 500'd.
+      // They keep the neutral 100/STRONG they're created and edited with.
+      if (account.isGoogleSSO || account.secretRef === "SSO_ONLY") {
+        res.json({ id: account.id, name: account.name, healthScore: 100, healthLabel: "STRONG" });
         return;
       }
 

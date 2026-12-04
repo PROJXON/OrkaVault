@@ -54,20 +54,20 @@ export default function RevealPassword({ accountId, isAdmin, onRequestAccess, on
       return (
         <div
           ref={pillRef}
-          className="inline-flex items-center space-x-2 bg-blue-50 px-3 py-1.5 rounded-md border border-brand-blue"
+          className="ov-secret sso"
         >
-          <span className="text-brand-blue text-xs font-medium">
+          <span className="ov-secret-msg">
             Use the Google account in the email field to login
           </span>
           {screenTimeLeft !== null && screenTimeLeft > 0 && (
-            <div className="flex items-center justify-center min-w-[36px] px-1.5 h-7 rounded-full bg-white dark:bg-[var(--bg-surface)] border border-brand-blue text-xs font-bold text-brand-blue shadow-xs shrink-0">
+            <div className="ov-secret-timer">
               {formatRevealTime(screenTimeLeft)}
             </div>
           )}
           <button
             onClick={handleDone}
-            className="flex items-center justify-center w-7 h-7 rounded-full bg-green-100 border border-green-300 text-green-600 hover:bg-green-200 transition-colors shrink-0 ml-2"
-            title="Done — dismiss"
+            className="ov-secret-done"
+            aria-label="Done — dismiss" data-tip="Done — dismiss"
           >
             <CheckCircle className="h-4 w-4" />
           </button>
@@ -79,42 +79,42 @@ export default function RevealPassword({ accountId, isAdmin, onRequestAccess, on
       return (
         <div
           ref={pillRef}
-          className="w-full bg-amber-50 px-3 py-2 rounded-md border border-amber-200 text-left"
+          className="ov-secret ov-secret-block"
           onCopy={(e) => e.preventDefault()}
           onContextMenu={(e) => e.preventDefault()}
           onDragStart={(e) => e.preventDefault()}
         >
-          <div className="flex items-center gap-2 mb-2">
-            <ShieldOff className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-            <span className="text-xs font-medium text-amber-700 grow">{typeInfo.secretLabel}</span>
+          <div className="ov-secret-row">
+            <ShieldOff className="ov-secret-ic h-3.5 w-3.5 shrink-0" />
+            <span className="ov-secret-lbl grow">{typeInfo.secretLabel}</span>
             <button
               type="button"
               onClick={handleCopy}
-              title="Copy note"
-              className="p-1 rounded-sm hover:bg-amber-100 transition-colors"
+              aria-label="Copy note" data-tip="Copy note"
+              className="ov-secret-copy"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5 text-amber-600" />}
+              {copied ? <Check className="ov-ok-ic h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
             {screenTimeLeft !== null && screenTimeLeft > 0 && (
-              <div className="flex items-center justify-center min-w-[36px] px-1.5 h-7 rounded-full bg-white dark:bg-[var(--bg-surface)] border border-amber-300 text-xs font-bold text-amber-600 shadow-xs shrink-0">
+              <div className="ov-secret-timer">
                 {formatRevealTime(screenTimeLeft)}
               </div>
             )}
             <button
               onClick={handleDone}
-              className="flex items-center justify-center w-7 h-7 rounded-full bg-green-100 border border-green-300 text-green-600 hover:bg-green-200 transition-colors shrink-0"
-              title="Done — hide note now"
+              className="ov-secret-done"
+              aria-label="Done — hide note now" data-tip="Done — hide note now"
             >
               <CheckCircle className="h-4 w-4" />
             </button>
           </div>
           <pre
-            className="font-mono text-sm text-gray-900 dark:text-[var(--text-primary)] whitespace-pre-wrap break-words overflow-y-auto"
+            className="ov-secret-note"
             style={{ maxHeight: 280, margin: 0, userSelect: "none", WebkitUserSelect: "none", MozUserSelect: "none" }}
           >
             {password}
           </pre>
-          {copied && <div className="text-xs text-green-600 font-medium mt-1">Copied!</div>}
+          {copied && <div className="ov-copied">Copied!</div>}
         </div>
       );
     }
@@ -122,32 +122,32 @@ export default function RevealPassword({ accountId, isAdmin, onRequestAccess, on
     return (
       <div
         ref={pillRef}
-        className="inline-flex items-center space-x-2 bg-amber-50 px-3 py-1.5 rounded-md border border-amber-200"
+        className="ov-secret"
         onCopy={(e) => e.preventDefault()}
         onContextMenu={(e) => e.preventDefault()}
         onDragStart={(e) => e.preventDefault()}
       >
-        <ShieldOff className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+        <ShieldOff className="ov-secret-ic h-3.5 w-3.5 shrink-0" />
         <button
           type="button"
           onClick={handleCopy}
-          title="Click to copy"
-          className="font-mono text-gray-900 dark:text-[var(--text-primary)] text-sm hover:bg-amber-100 rounded-sm px-1 -mx-1 transition-colors flex items-center gap-1"
+          data-tip="Click to copy"
+          className="ov-secret-val"
           style={{ userSelect: "none", WebkitUserSelect: "none", MozUserSelect: "none" }}
         >
           {password}
-          {copied ? <Check className="h-3 w-3 text-green-600" /> : <Copy className="h-3 w-3 opacity-50" />}
+          {copied ? <Check className="ov-ok-ic h-3 w-3" /> : <Copy className="h-3 w-3 opacity-50" />}
         </button>
-        {copied && <span className="text-xs text-green-600 font-medium">Copied!</span>}
+        {copied && <span className="ov-copied">Copied!</span>}
         {screenTimeLeft !== null && screenTimeLeft > 0 && (
-          <div className="flex items-center justify-center min-w-[36px] px-1.5 h-7 rounded-full bg-white dark:bg-[var(--bg-surface)] border border-amber-300 text-xs font-bold text-amber-600 shadow-xs shrink-0">
+          <div className="ov-secret-timer">
             {formatRevealTime(screenTimeLeft)}
           </div>
         )}
         <button
           onClick={handleDone}
-          className="flex items-center justify-center w-7 h-7 rounded-full bg-green-100 border border-green-300 text-green-600 hover:bg-green-200 transition-colors shrink-0"
-          title="Done — hide password now"
+          className="ov-secret-done"
+          aria-label="Done — hide password now" data-tip="Done — hide password now"
         >
           <CheckCircle className="h-4 w-4" />
         </button>
@@ -157,17 +157,17 @@ export default function RevealPassword({ accountId, isAdmin, onRequestAccess, on
 
   // ── IDLE: dots + eye ──────────────────────────────────────────────────────
   return (
-    <div className="flex items-center space-x-2 justify-end">
-      <span className="text-gray-400 dark:text-[var(--text-tertiary)] select-none tracking-widest">••••••••</span>
+    <div className="ov-secret-idle">
+      <span className="ov-dots">••••••••</span>
       <button
         onClick={handleReveal}
         disabled={loading}
-        className="p-1 text-brand-blue hover:bg-blue-50 rounded-sm transition-colors disabled:opacity-50"
-        title={`View ${typeInfo.secretLabel}`}
+        className="iconbtn sm"
+        aria-label={`View ${typeInfo.secretLabel}`} data-tip={`View ${typeInfo.secretLabel}`}
       >
         <Eye className="h-4 w-4" />
       </button>
-      {error && <span className="text-xs text-brand-red ml-2">{error}</span>}
+      {error && <span className="ov-inline-error">{error}</span>}
     </div>
   );
 }

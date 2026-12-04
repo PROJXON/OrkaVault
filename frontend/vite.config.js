@@ -7,6 +7,10 @@ import { apiOriginFrom, buildCsp, CSP_REPORT_ONLY_HEADER } from "./csp.config.js
 // Check if we are building for the desktop app
 const isElectron = process.env.ELECTRON === "true";
 
+// App version for src/lib/appInfo.js (About panel). Only the version string
+// is injected, not package.json itself.
+const pkg = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+
 // Build-only: delivers the CSP from csp.config.js (see the comment there).
 // The dev server gets no CSP; Vite HMR needs inline scripts and ws:.
 function cspPlugin() {
@@ -50,6 +54,9 @@ function cspPlugin() {
 
 export default defineConfig({
   plugins: [react(), cspPlugin()],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   // Use relative paths for Electron, absolute for Web
   base: isElectron ? './' : '/', 
   server: {

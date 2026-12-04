@@ -23,6 +23,7 @@ export type AuditCategory =
   | "Organization settings"
   | "API keys"
   | "External API"
+  | "Workspace monitoring"
   | "System";
 
 interface AuditActionInfo {
@@ -44,7 +45,7 @@ export const AUDIT_ACTIONS = {
     metadata: {
       method: "password | google | mfa_totp | mfa_device",
       reason:
-        "UNKNOWN_EMAIL | NO_PASSWORD | BAD_PASSWORD | INACTIVE | BAD_GOOGLE_TOKEN | BAD_TEMP_TOKEN | DEVICE_NOT_REGISTERED | DEVICE_SIG_FAILED | BAD_CODE",
+        "UNKNOWN_EMAIL | NO_PASSWORD | BAD_PASSWORD | INACTIVE | BAD_GOOGLE_TOKEN | BAD_TEMP_TOKEN | DEVICE_NOT_REGISTERED | DEVICE_SIG_FAILED | BAD_CODE | CODE_REPLAYED | MFA_LOCKED | SESSION_REVOKED | DEVICE_DURING_RESET",
       attemptedEmail: "only when the account is unknown (trimmed, max 254 chars)",
     },
   },
@@ -55,9 +56,55 @@ export const AUDIT_ACTIONS = {
   },
   MFA_ENABLED: { category: "Authentication", description: "A user turned on two-factor authentication." },
   MFA_DISABLED: { category: "Authentication", description: "A user turned off two-factor authentication." },
+  MFA_RESET_FORCED: {
+    category: "Authentication",
+    description:
+      "An admin required every user to enroll a new MFA secret: all sessions signed out, remembered devices removed.",
+    metadata: {
+      usersFlagged: "how many users must now re-enroll",
+      devicesRemoved: "how many remembered devices were removed",
+      reason: "the admin's stated reason (free text, optional)",
+    },
+  },
+  MFA_REENROLLED: {
+    category: "Authentication",
+    description: "A user enrolled a new MFA secret after an admin-required MFA reset.",
+  },
   MFA_DISABLE_FAILED: {
     category: "Authentication",
     description: "An attempt to turn off two-factor authentication used a wrong code.",
+    metadata: { reason: "BAD | REPLAY | LOCKED" },
+  },
+  MFA_ENABLE_FAILED: {
+    category: "Authentication",
+    description: "An attempt to finish MFA setup (first time or a required re-enrollment) used a wrong code.",
+    metadata: { reason: "BAD | REPLAY | LOCKED", reenrollment: "true when this was an admin-required re-enrollment" },
+  },
+  AUTH_IP_BLOCKED: {
+    category: "Authentication",
+    description:
+      "An IP address made 10 failed sign-in, MFA or step-up attempts in 15 minutes and was blocked from signing in (10 min, then 30 min, 1 h, 24 h on repeat).",
+    metadata: {
+      ip: "the blocked IP address",
+      minutes: "how long the block lasts",
+      strike: "which block this is for the IP (1 = first)",
+      lastReason: "the reason of the failure that triggered it",
+    },
+  },
+  AUTH_BLOCK_CLEARED: {
+    category: "Authentication",
+    description: "An admin lifted a sign-in block (an IP block or an account's MFA lockout).",
+    metadata: {
+      scope: "IP | MFA_USER",
+      ip: "the IP, for an IP block",
+      targetUserId: "the account, for an MFA lockout",
+      from: "when the block would have ended",
+    },
+  },
+  MFA_RESET_STEPUP_FAILED: {
+    category: "Authentication",
+    description: "An admin tried to require new MFA for everyone but the fresh authenticator code was wrong.",
+    metadata: { reason: "BAD_CODE | REPLAY | MFA_NOT_ENABLED" },
   },
   MFA_DEVICE_REMOVED: {
     category: "Authentication",
@@ -195,6 +242,18 @@ export const AUDIT_ACTIONS = {
       apiKeyId: "when the key exists",
       apiKeyName: "when the key exists",
     },
+  },
+
+  // ─── Workspace monitoring ──────────────────────────────────────────────
+  WORKSPACE_ALERT_ACKNOWLEDGED: {
+    category: "Workspace monitoring",
+    description: "An admin acknowledged a flagged Google Workspace event.",
+    metadata: { eventId: "", eventType: "e.g. suspicious_login | oauth_token_grant", workspaceUserEmail: "the Workspace account the event is about" },
+  },
+  WORKSPACE_ALERTS_BULK_ACKNOWLEDGED: {
+    category: "Workspace monitoring",
+    description: "An admin acknowledged every flagged Google Workspace event that was still open.",
+    metadata: { count: "number of events acknowledged" },
   },
 
   // ─── System ────────────────────────────────────────────────────────────

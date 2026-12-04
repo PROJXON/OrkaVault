@@ -9,6 +9,7 @@ import {
 import LegalLinks from "./LegalLinks";
 import ContentMarkdown from "./ContentMarkdown";
 import { useContent } from "../lib/content";
+import { Btn, Check } from "./kit";
 
 // Non-modal bottom bar (NEW-FEAT §2.3): the page behind it stays readable
 // and usable, so legal pages can be read before choosing. Shown until a
@@ -66,68 +67,65 @@ export default function ConsentBanner() {
       tabIndex={-1}
       role="region"
       aria-label="Cookie and storage preferences"
-      className="no-print fixed bottom-0 inset-x-0 z-[1650] border-t border-[var(--border-default)] bg-[var(--bg-surface-raised)] shadow-[var(--shadow-xl)] focus:outline-none"
+      className="no-print ov-consent"
     >
-      <div className="max-w-5xl mx-auto px-4 py-4 flex flex-col gap-3">
+      <div className="ov-consent-in">
         {text && (
-          <div className="text-sm text-[var(--text-secondary)] leading-relaxed [&_strong]:font-semibold [&_strong]:text-[var(--text-primary)]">
+          <div className="ov-consent-text">
             <ContentMarkdown variant="inline">{text.body}</ContentMarkdown>
           </div>
         )}
 
         {managing && (
-          <div className="flex flex-col gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
-            <label className="flex items-start gap-3 text-sm opacity-80">
-              <input type="checkbox" checked disabled className="mt-1" />
-              <span>
-                <span className="font-semibold text-[var(--text-primary)]">Strictly necessary</span>
-                <span className="block text-[var(--text-tertiary)]">
-                  Sign-in session, security token, theme, and remembered-device keys. Always on.
+          <div className="ov-consent-cats">
+            <Check
+              checked
+              disabled
+              label={
+                <span>
+                  <strong>Strictly necessary</strong>
+                  <span className="ov-cell-sub">Sign-in session, security token, theme, and remembered-device keys. Always on.</span>
                 </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-3 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={thirdPartyAuth}
-                onChange={(e) => setThirdPartyAuth(e.target.checked)}
-              />
-              <span>
-                <span className="font-semibold text-[var(--text-primary)]">Sign in with Google</span>
-                <span className="block text-[var(--text-tertiary)]">
-                  Loads Google Identity Services on the sign-in and registration pages only.
+              }
+            />
+            <Check
+              checked={thirdPartyAuth}
+              onChange={setThirdPartyAuth}
+              label={
+                <span>
+                  <strong>Sign in with Google</strong>
+                  <span className="ov-cell-sub">Loads Google Identity Services on the sign-in and registration pages only.</span>
                 </span>
-              </span>
-            </label>
+              }
+            />
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 justify-end">
-          <LegalLinks showCookieSettings={false} className="mr-auto" />
+        <div className="ov-consent-actions">
+          <LegalLinks showCookieSettings={false} className="ov-grow-left" />
           {managing ? (
             <>
               {settingsRequested && consent !== null && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setManaging(false); closeConsentSettings(); }}>
+                <Btn kind="text" size="sm" onClick={() => { setManaging(false); closeConsentSettings(); }}>
                   Cancel
-                </button>
+                </Btn>
               )}
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => choose(thirdPartyAuth)}>
+              <Btn kind="filled" size="sm" onClick={() => choose(thirdPartyAuth)}>
                 Save choices
-              </button>
+              </Btn>
             </>
           ) : (
             <>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setManaging(true)}>
+              <Btn kind="text" size="sm" icon="ui.sliders" onClick={() => setManaging(true)}>
                 Manage
-              </button>
+              </Btn>
               {/* Reject is styled the same as Accept: no nudging toward consent. */}
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => choose(false)}>
+              <Btn kind="tonal" size="sm" onClick={() => choose(false)}>
                 Reject optional
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => choose(true)}>
+              </Btn>
+              <Btn kind="tonal" size="sm" onClick={() => choose(true)}>
                 Accept
-              </button>
+              </Btn>
             </>
           )}
         </div>

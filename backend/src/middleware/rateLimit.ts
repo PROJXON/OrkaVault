@@ -75,8 +75,9 @@ export const externalAuditLimiter = rateLimit({
 });
 
 /**
- * TOTP step-up for creating/regenerating API keys: per user, only failed
- * codes (403 STEP_UP_FAILED) count. A TOTP code is only 6 digits, so this
+ * TOTP step-up for creating/regenerating API keys and for the admin
+ * "require new MFA for everyone" action: per user, only failed codes
+ * (403 STEP_UP_FAILED) count. A TOTP code is only 6 digits, so this
  * cap is what makes guessing it hopeless.
  */
 export const apiKeyStepUpLimiter = rateLimit({

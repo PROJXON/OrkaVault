@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { QrCode, X } from "lucide-react";
+import { QrCode } from "lucide-react";
 import api from "../lib/api";
+import { Btn, Popout } from "./kit";
 
 // ADMIN-only: view the raw authenticator QR code image that was uploaded
 // for this account (e.g. to re-provision a new device). Everyone else
@@ -33,45 +34,37 @@ export default function AdminQrModal({ accountId }) {
 
   return (
     <>
-      <button
-        onClick={handleOpen}
-        disabled={loading}
-        className="text-gray-400 hover:text-brand-blue disabled:opacity-50"
-        title="View Authenticator QR Code (Admin)"
-      >
-        <QrCode className="w-4 h-4" />
-      </button>
-      {error && <span className="text-xs text-brand-red ml-1">{error}</span>}
+      <Btn kind="outlined" size="sm" icon={QrCode} onClick={handleOpen} loading={loading}>
+        Authenticator QR
+      </Btn>
+      {error && <span className="ov-inline-error" role="alert">{error}</span>}
 
-      {open && qrCodeBase64 && (
-        <div className="scrim" onClick={handleClose}>
-          <div className="modal text-center relative" style={{ maxWidth: 380, padding: 24 }} onClick={(e) => e.stopPropagation()}>
-            <button
-              onClick={handleClose}
-              className="iconbtn absolute top-4 right-4"
-              style={{ width: 32, height: 32 }}
-              title="Close"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>Authenticator QR Code</h3>
-            <div
-              className="flex justify-center"
-              onCopy={(e) => e.preventDefault()}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              <img
-                src={qrCodeBase64.startsWith("data:") ? qrCodeBase64 : `data:image/png;base64,${qrCodeBase64}`}
-                alt="TOTP QR Code"
-                className="w-48 h-48 select-none bg-white rounded-sm"
-                style={{ userSelect: "none", WebkitUserSelect: "none" }}
-                draggable={false}
-              />
-            </div>
-            <p className="mt-4 text-xs text-muted">Admin only. Scan to re-provision a new device. Do not screenshot.</p>
-          </div>
+      <Popout
+        open={open && !!qrCodeBase64}
+        onClose={handleClose}
+        title="Authenticator QR code"
+        hint="Admin only"
+        icon={QrCode}
+        closeOnly
+        className="ov-qr-pop"
+      >
+        <div
+          className="vault-protected ov-qr-wrap"
+          onCopy={(e) => e.preventDefault()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {qrCodeBase64 && (
+            <img
+              src={qrCodeBase64.startsWith("data:") ? qrCodeBase64 : `data:image/png;base64,${qrCodeBase64}`}
+              alt="TOTP QR Code"
+              className="ov-qr-img"
+              style={{ userSelect: "none", WebkitUserSelect: "none" }}
+              draggable={false}
+            />
+          )}
         </div>
-      )}
+        <p className="ov-muted-note">Scan to re-provision a new device. Do not screenshot.</p>
+      </Popout>
     </>
   );
 }

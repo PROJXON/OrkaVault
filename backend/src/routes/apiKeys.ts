@@ -14,6 +14,7 @@ import { requireAuth, requireRole, AuthenticatedRequest } from "../middleware/au
 import { noStore } from "../middleware/apiKey";
 import { apiKeyStepUpLimiter } from "../middleware/rateLimit";
 import { asString } from "../utils/reqValue";
+import { ipBlockGuard } from "../services/authThrottle";
 import {
   ApiKeyError,
   KeyActor,
@@ -79,7 +80,7 @@ router.get("/", async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // POST /api/api-keys  { name, expiresInDays: 30|90|365|null, mfaCode }
-router.post("/", validateCreate, apiKeyStepUpLimiter, async (req: AuthenticatedRequest, res: Response) => {
+router.post("/", validateCreate, ipBlockGuard, apiKeyStepUpLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const actor = actorOf(req);
     await verifyStepUp(actor, req.body?.mfaCode, req);
@@ -93,6 +94,7 @@ router.post("/", validateCreate, apiKeyStepUpLimiter, async (req: AuthenticatedR
 router.post(
   "/:id/regenerate",
   validateRegenerate,
+  ipBlockGuard,
   apiKeyStepUpLimiter,
   async (req: AuthenticatedRequest, res: Response) => {
     try {

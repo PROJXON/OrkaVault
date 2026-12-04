@@ -16,3 +16,4 @@ node_modules/
 NEW.md
 NEW-FEAT.md
 plan/
+*.tmp.*

@@ -4,12 +4,15 @@ import { useNavigate, Link, useLocation } from "react-router-dom";
 import { useAuth } from "../lib/authContext";
 import { GoogleLogin } from "@react-oauth/google";
 import GoogleAuthGate from "../components/GoogleAuthGate";
-import LegalLinks from "../components/LegalLinks";
 import SystemUseBanner from "../components/SystemUseBanner";
 import ContentMarkdown from "../components/ContentMarkdown";
+import AuthFrame, { PasswordField } from "../components/AuthFrame";
+import { Btn, Check, Field } from "../components/kit";
 import { useContent, useContentState } from "../lib/content";
-import { Eye, EyeOff } from "lucide-react";
-import logo from "../assets/OrkaVault.png";
+
+// Register (V2 Phase 11): AuthFrame card, one filled button. The terms box
+// label is the REGISTER_TERMS_LABEL content item (4b: legal text is never
+// hardcoded); the submit and the Google button stay gated on it (R14).
 
 export default function Register() {
   const [name, setName] = useState("");
@@ -140,214 +143,101 @@ export default function Register() {
   };
 
   return (
-    <div className="consent-safe min-h-screen bg-gray-50 dark:bg-[var(--bg-canvas)] flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="flex justify-center items-center mb-4">
-          <img
-            src={logo}
-            alt="OrkaVault"
-            className="h-20 w-auto object-contain"
+    <AuthFrame title="Create your account">
+      <SystemUseBanner />
+      <form className="ov-form-stack" onSubmit={handleSubmit}>
+        {error && (
+          <div className="ov-mpage-error" role="alert">
+            <span>{error}</span>
+          </div>
+        )}
+        {success && (
+          <div className="ov-note tone-success" role="status">
+            <span>{success}</span>
+          </div>
+        )}
+        <Field label="Full name" required autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Field
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <PasswordField
+          label="Password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          shown={showPassword}
+          onToggle={() => setShowPassword(!showPassword)}
+        />
+        <Field
+          label="Department"
+          type="select"
+          required
+          value={department}
+          options={departments.map((d) => d.name)}
+          onChange={(e) => setDepartment(e.target.value)}
+        />
+
+        {isFirstUser && (
+          <Field
+            label="Admin setup token"
+            type="password"
+            required
+            autoComplete="off"
+            hint="The one-time token from the server."
+            value={setupToken}
+            onChange={(e) => setSetupToken(e.target.value)}
           />
-        </div>
-        <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900 dark:text-[var(--text-primary)]">
-          Create a new account
-        </h2>
-      </div>
+        )}
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white dark:bg-[var(--bg-surface)] py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
-          <SystemUseBanner />
-          <form className="space-y-6" onSubmit={handleSubmit}>
-            {error && (
-              <div className="bg-red-50 border-l-4 border-brand-red p-4">
-                <p className="text-sm text-brand-red">{error}</p>
-              </div>
-            )}
-            {success && (
-              <div className="bg-green-50 border-l-4 border-brand-green p-4">
-                <p className="text-sm text-brand-green">{success}</p>
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                Full Name
-              </label>
-              <div className="mt-1">
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="appearance-none block w-full px-3 py-2 border border-gray-300 dark:border-[var(--border-default)] rounded-md shadow-xs placeholder-gray-400 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                />
-              </div>
-            </div>
+        {!isFirstUser && (
+          <Field label="Start date" type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+        )}
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                Email address
-              </label>
-              <div className="mt-1">
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="appearance-none block w-full px-3 py-2 border border-gray-300 dark:border-[var(--border-default)] rounded-md shadow-xs placeholder-gray-400 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                />
-              </div>
-            </div>
+        <Check
+          id="accept-terms"
+          required
+          className="ov-terms-check"
+          checked={acceptedTerms}
+          onChange={setAcceptedTerms}
+          label={termsLabel ? <ContentMarkdown variant="inline">{termsLabel.body}</ContentMarkdown> : null}
+        />
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                Password
-              </label>
-              <div className="mt-1 relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="appearance-none block w-full px-3 py-2 pr-10 border border-gray-300 dark:border-[var(--border-default)] rounded-md shadow-xs placeholder-gray-400 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 dark:text-[var(--text-tertiary)] hover:text-gray-600 dark:text-[var(--text-secondary)]"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
+        <Btn kind="filled" size="lg" type="submit" className="ov-auth-main" disabled={!acceptedTerms}>
+          Register
+        </Btn>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                Department
-              </label>
-              <div className="mt-1">
-                <select
-                  required
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                  className="appearance-none block w-full px-3 py-2 border border-gray-300 dark:border-[var(--border-default)] rounded-md shadow-xs focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                >
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.name}>{d.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {isFirstUser && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Admin Setup Token
-                </label>
-                <div className="mt-1">
-                  <input
-                    type="password"
-                    required
-                    value={setupToken}
-                    onChange={(e) => setSetupToken(e.target.value)}
-                    placeholder="Enter the secret token from the server"
-                    className="appearance-none block w-full px-3 py-2 border border-brand-blue rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                  />
-                </div>
-              </div>
-            )}
-
-            {!isFirstUser && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                  Start Date
-                </label>
-                <div className="mt-1">
-                  <input
-                    type="date"
-                    required
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="appearance-none block w-full px-3 py-2 border border-gray-300 dark:border-[var(--border-default)] rounded-md shadow-xs focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-start">
-              <input
-                id="accept-terms"
-                type="checkbox"
-                required
-                checked={acceptedTerms}
-                onChange={(e) => setAcceptedTerms(e.target.checked)}
-                className="mt-0.5 h-4 w-4 text-brand-blue focus:ring-brand-blue border-gray-300 rounded-sm"
+        <p className="ov-auth-or">
+          <span>or</span>
+        </p>
+        <div className="ov-auth-google">
+          {/* GoogleLogin has no disabled prop, so it isn't mounted
+              (no button, no One Tap) until the Terms box is checked. */}
+          {acceptedTerms ? (
+            <GoogleAuthGate>
+              <GoogleLogin
+                onSuccess={handleGoogleSuccess}
+                onError={() => setError("Google authentication failed")}
+                useOneTap
+                theme="outline"
+                size="large"
+                text="continue_with"
+                shape="rectangular"
               />
-              <label htmlFor="accept-terms" className="ml-2 block text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-                {termsLabel && <ContentMarkdown variant="inline">{termsLabel.body}</ContentMarkdown>}
-              </label>
-            </div>
-
-            <div>
-              <button
-                type="submit"
-                disabled={!acceptedTerms}
-                className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-brand-blue hover:bg-blue-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-brand-blue disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Register
-              </button>
-            </div>
-
-            <div className="mt-6">
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-gray-300 dark:border-[var(--border-default)]" />
-                </div>
-                <div className="relative flex justify-center text-sm">
-                  <span className="px-2 bg-white dark:bg-[var(--bg-surface)] text-gray-500 dark:text-[var(--text-tertiary)]">
-                    Or continue with
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-6 flex justify-center">
-                {/* GoogleLogin has no disabled prop, so it isn't mounted
-                    (no button, no One Tap) until the Terms box is checked. */}
-                {acceptedTerms ? (
-                  <GoogleAuthGate>
-                    <GoogleLogin
-                      onSuccess={handleGoogleSuccess}
-                      onError={() => setError("Google authentication failed")}
-                      useOneTap
-                      theme="outline"
-                      size="large"
-                      text="continue_with"
-                      shape="rectangular"
-                    />
-                  </GoogleAuthGate>
-                ) : (
-                  <p className="text-sm text-center text-gray-500 dark:text-[var(--text-tertiary)]">
-                    Accept the Terms of Use above to continue with Google.
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-6 text-center">
-              <Link
-                to="/login"
-                className="text-sm font-medium text-brand-blue hover:text-blue-500"
-              >
-                Already have an account? Sign in.
-              </Link>
-            </div>
-          </form>
+            </GoogleAuthGate>
+          ) : (
+            <p className="ov-muted-note">Accept the Terms of Use above to continue with Google.</p>
+          )}
         </div>
-        <LegalLinks className="mt-6 justify-center" />
-      </div>
-    </div>
+
+        <p className="ov-auth-switch">
+          Already have an account? <Link to="/login">Sign in</Link>
+        </p>
+      </form>
+    </AuthFrame>
   );
 }

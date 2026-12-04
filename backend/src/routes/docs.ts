@@ -50,6 +50,7 @@ const CATEGORY_ORDER: AuditCategory[] = [
   "Organization settings",
   "API keys",
   "External API",
+  "Workspace monitoring",
   "System",
 ];
 const groupedActions = CATEGORY_ORDER.map((category) => ({

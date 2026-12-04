@@ -33,7 +33,19 @@ model User {
   favorites        String[]  @default([])
   discordUserId    String?   @unique // linked via Profile "Link Discord" flow; enables /orkavault approve|deny from Discord
   mfaEnabled       Boolean   @default(false)
+  // TOTP secret, encrypted at rest (services/mfaCrypto.ts: AES-256-GCM,
+  // "v1:" prefix, key MFA_ENCRYPTION_KEY, bound to this user's id). Never
+  // read it directly: use decryptMfaSecret().
   mfaSecret        String?
+  // Secret from /auth/mfa/setup, waiting for /auth/mfa/enable to verify it.
+  // Kept apart from mfaSecret so starting a setup never replaces the active
+  // factor. Encrypted the same way.
+  mfaPendingSecret String?
+  // Set by the admin "require new MFA" action: the user signs in with their
+  // current factor, then can do nothing but enroll a new secret.
+  mfaResetRequired Boolean   @default(false)
+  // Access/refresh tokens issued (iat) before this are rejected (forced sign-out).
+  tokensValidAfter DateTime?
   mfaDevices       MfaDevice[]
   // deprecated (Phase 4b): Phase 4's legal acceptance columns. Backfilled
   // into ContentAcceptance by seedContent() and no longer read. Kept because
@@ -56,6 +68,7 @@ model User {
   contentDrafts      ContentDraft[]   @relation("ContentDraftUpdatedBy")
   apiKeysCreated     ApiKey[]         @relation("ApiKeyCreatedBy")
   apiKeysRevoked     ApiKey[]         @relation("ApiKeyRevokedBy")
+  loopProgress       LoopProgress[]
 }
 
 // ─── Admin-editable policies and banners (Phase 4b) ─────────────────────
@@ -118,6 +131,40 @@ model MfaDevice {
   publicKey  String   // JSON string of JWK public key
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
+}
+
+// Failed-attempt counters and lockouts (services/authThrottle.ts). Kept in
+// Postgres so a restart or redeploy doesn't wipe a lockout.
+//   scope IP       key = client IP. Any failed sign-in / MFA code / step-up
+//                  counts; 10 in 15 min blocks the IP from the auth endpoints
+//                  for 10 min, then 30 min, 1 h, 24 h on repeat offences.
+//   scope MFA_USER key = userId. Wrong MFA codes for one account, from any
+//                  IP; 10 in 15 min locks that account's code checks 15 min.
+model AuthThrottle {
+  scope           String
+  key             String
+  failures        Int       @default(0) // in the current window
+  windowStartedAt DateTime  @default(now())
+  lockedUntil     DateTime?
+  strikes         Int       @default(0) // lockouts so far (IP ladder step)
+  lastFailureAt   DateTime  @default(now())
+  lastReason      String?
+  updatedAt       DateTime  @updatedAt
+
+  @@id([scope, key])
+  @@index([lockedUntil])
+}
+
+// TOTP codes that already passed, refused again until expiresAt (replay
+// protection). codeHash = SHA-256 of userId + code; the code itself is
+// never stored.
+model UsedTotpCode {
+  userId    String
+  codeHash  String
+  expiresAt DateTime
+
+  @@id([userId, codeHash])
+  @@index([expiresAt])
 }
 
 enum Role {
@@ -284,6 +331,8 @@ model AuditLog {
 
   @@index([seq])
   @@index([timestamp])
+  // Phase 9: Home's "Most accessed" (the caller's own reveals, last 90 days).
+  @@index([userId, action, timestamp])
 }
 
 // Phase 4c: service API keys for the read-only external audit API
@@ -349,6 +398,7 @@ enum NotifType {
   WORKSPACE_LOGIN_FAILURE
   ACCESS_APPROVAL_EXPIRED
   API_KEY_ALERT
+  AUTH_IP_BLOCKED
 }
 
 model WorkspaceActivityEvent {
@@ -364,9 +414,32 @@ model WorkspaceActivityEvent {
   uniqueQualifier String?
   raw             Json
   createdAt       DateTime @default(now())
+  // Phase 9: an admin acknowledged this flagged event (Workspace activity
+  // page, "Acknowledge"). Drives the admin's "Workspace alerts reviewed" loop
+  // step. Plain id, no relation: the WORKSPACE_ALERT_ACKNOWLEDGED AuditLog
+  // row is the record of who did it.
+  reviewedAt      DateTime?
+  reviewedById    String?
 
   @@index([occurredAt])
   @@index([userEmail])
+  @@index([flagged, reviewedAt])
+}
+
+// Phase 9 (plan R7, PROGRESS-LAYER.md): the Manager/Admin weekly loop. A row
+// is written the first time a step's condition is true in a week (weeks
+// start Monday 00:00 UTC), so a step stays checked for the rest of that week
+// even if new work arrives. Steps: APPROVALS, ROTATIONS, WEAK, ALERTS.
+model LoopProgress {
+  id        String   @id @default(uuid())
+  userId    String
+  weekStart DateTime @db.Date
+  step      String
+  doneAt    DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, weekStart, step])
 }
 
 // Current-state snapshot of a user's connected third-party OAuth apps

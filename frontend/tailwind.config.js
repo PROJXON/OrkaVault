@@ -1,54 +1,148 @@
-/** @type {import('tailwindcss').Config} */
+/**
+ * Tailwind v4 legacy config (loaded by `@config` in src/index.css).
+ *
+ * The `theme.extend` below is OrkaOS DS V2's `dist/tailwind.preset.js`
+ * (DS 2.5.1), translated to ESM by hand rather than used via `presets:`.
+ * Every value is a CSS variable from src/styles/orkaos-v2/tokens.css, so
+ * dark mode and Accessibility mode re-colour utilities automatically.
+ * (Phase 11 removed the pre-redesign `gray.*` / `brand.blue…` remaps.)
+ *
+ * @type {import('tailwindcss').Config}
+ */
 export default {
-  darkMode: "class",
+  // Preset selector. themeContext.jsx sets both `data-theme` and the `dark`
+  // class; Tailwind v4 compiles this to `&:is([data-theme="dark"] *)`.
+  darkMode: ["class", '[data-theme="dark"]'],
   content: ["./index.html", "./src/**/*.{js,jsx,ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        // Tailwind's default gray scale re-mapped to OrkaOS's blue-tinted
-        // neutrals, so every existing `bg-gray-*`/`text-gray-*`/`border-gray-*`
-        // usage across the app inherits the new palette without per-file edits.
-        gray: {
-          50: "#F2F7FD",
-          100: "#E9F1FB",
-          150: "#E2EAF3",
-          200: "#CBD8E8",
-          300: "#9FB0C6",
-          400: "#7587A0",
-          500: "#5E7187",
-          600: "#41566F",
-          700: "#243B57",
-          800: "#142C4B",
-          900: "#0A2A52",
-          950: "#06182E",
-        },
-        navy: {
-          700: "#1573C6",
-          800: "#0A3B73",
-          900: "#0A2A52",
-        },
         brand: {
-          blue: "#1E8FEC",
-          teal: "#15B5C2",
-          green: "#0FA76C",
-          amber: "#E0930A",
-          red: "#CB2D20",
-          indigo: "#5B6CF5",
+          // DS V2 preset
+          DEFAULT: "var(--brand)",
+          hover: "var(--brand-hover)",
+          active: "var(--brand-active)",
+          text: "var(--brand-text)",
+          subtle: "var(--brand-subtle)",
+          border: "var(--brand-border)",
+        },
+        ink: {
+          2: "var(--text-secondary)",
+          3: "var(--text-tertiary)",
+          DEFAULT: "var(--text-primary)",
+          disabled: "var(--text-disabled)",
+        },
+        canvas: "var(--bg-canvas)",
+        well: "var(--bg-well)",
+        surface: {
+          DEFAULT: "var(--bg-surface)",
+          raised: "var(--bg-surface-raised)",
+          sunken: "var(--bg-surface-sunken)",
+          subtle: "var(--bg-subtle)",
+          muted: "var(--bg-muted)",
+        },
+        line: {
+          subtle: "var(--border-subtle)",
+          DEFAULT: "var(--border-default)",
+          strong: "var(--border-strong)",
+        },
+        success: {
+          DEFAULT: "var(--success-solid)",
+          text: "var(--success-text)",
+          subtle: "var(--success-subtle)",
+          border: "var(--success-border)",
+        },
+        warning: {
+          DEFAULT: "var(--warning-solid)",
+          text: "var(--warning-text)",
+          subtle: "var(--warning-subtle)",
+          border: "var(--warning-border)",
+        },
+        error: {
+          DEFAULT: "var(--error-solid)",
+          text: "var(--error-text)",
+          subtle: "var(--error-subtle)",
+          border: "var(--error-border)",
+        },
+        family: {
+          people: "var(--fam-people)",
+          work: "var(--fam-work)",
+          knowledge: "var(--fam-knowledge)",
+          growth: "var(--fam-growth)",
+          insight: "var(--fam-insight)",
+        },
+        team: {
+          pink: "var(--ok-team-pink)",
+          orange: "var(--ok-team-orange)",
+          sky: "var(--ok-team-sky)",
+          green: "var(--ok-team-green)",
+          violet: "var(--ok-team-violet)",
+          teal: "var(--ok-team-teal)",
+          indigo: "var(--ok-team-indigo)",
+          amber: "var(--ok-team-amber)",
+        },
+        series: {
+          1: "var(--c1)", 2: "var(--c2)", 3: "var(--c3)", 4: "var(--c4)",
+          5: "var(--c5)", 6: "var(--c6)", 7: "var(--c7)", 8: "var(--c8)",
         },
         orka: {
-          blue: {
-            50: "#F1F8FE", 100: "#E7F2FD", 200: "#C6E2FA", 300: "#86BEF2", 400: "#5AA8EE",
-            500: "#3D9BF0", 600: "#1E8FEC", 700: "#1573C6", 800: "#0A3B73", 900: "#0A3463",
-          },
-          neutral: {
-            0: "#FFFFFF", 25: "#F8FBFF", 50: "#F2F7FD", 100: "#E9F1FB", 150: "#E2EAF3",
-            200: "#CBD8E8", 300: "#9FB0C6", 400: "#7587A0", 500: "#5E7187", 600: "#41566F",
-            700: "#243B57", 800: "#142C4B", 850: "#0F2440", 900: "#0A2A52", 950: "#06182E",
-          },
+          50: "var(--orka-blue-50)", 100: "var(--orka-blue-100)", 200: "var(--orka-blue-200)",
+          300: "var(--orka-blue-300)", 400: "var(--orka-blue-400)", 500: "var(--orka-blue-500)",
+          600: "var(--orka-blue-600)", 700: "var(--orka-blue-700)", 750: "var(--orka-blue-750)",
+          800: "var(--orka-blue-800)", 900: "var(--orka-blue-900)", d550: "var(--orka-blue-d550)",
         },
       },
       fontFamily: {
-        sans: ["Inter", "-apple-system", "Segoe UI", "Roboto", "system-ui", "sans-serif"],
+        sans: "var(--font-sans)",
+        tech: "var(--font-tech)",
+      },
+      fontSize: {
+        "2xs": "var(--fs-2xs)",
+        xs: "var(--fs-xs)",
+        sm: "var(--fs-sm)",
+        base: "var(--fs-base)",
+        md: "var(--fs-md)",
+        lg: "var(--fs-lg)",
+        xl: "var(--fs-xl)",
+        "2xl": "var(--fs-2xl)",
+        "3xl": "var(--fs-3xl)",
+        "4xl": "var(--fs-4xl)",
+      },
+      borderRadius: {
+        xs: "var(--radius-xs)",
+        sm: "var(--radius-sm)",
+        md: "var(--radius-md)",
+        lg: "var(--radius-lg)",
+        xl: "var(--radius-xl)",
+        pill: "var(--radius-pill)",
+      },
+      boxShadow: {
+        xs: "var(--shadow-xs)",
+        sm: "var(--shadow-sm)",
+        md: "var(--shadow-md)",
+        lg: "var(--shadow-lg)",
+        xl: "var(--shadow-xl)",
+      },
+      transitionDuration: {
+        fast: "var(--dur-fast)",
+        normal: "var(--dur-normal)",
+        slow: "var(--dur-slow)",
+      },
+      transitionTimingFunction: {
+        standard: "var(--ease-standard)",
+        out: "var(--ease-out)",
+        spring: "var(--ease-spring)",
+      },
+      height: {
+        "ctl-sm": "var(--ctl-sm)",
+        "ctl-md": "var(--ctl-md)",
+        "ctl-lg": "var(--ctl-lg)",
+        input: "var(--input-h)",
+        topbar: "var(--topbar-h)",
+      },
+      width: {
+        side: "var(--side-w)",
+        rail: "var(--side-rail)",
       },
     },
   },

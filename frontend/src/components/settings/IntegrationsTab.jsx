@@ -1,14 +1,17 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { format } from "date-fns";
-import { KeyRound, RefreshCw, Trash2, X, Copy, Check, AlertTriangle } from "lucide-react";
 import api, { API_BASE_URL } from "../../lib/api";
+import { Btn, Check, Confirm, Empty, ErrorState, Field, Head, Icon, IconBtn, Popout, Skeleton, Table, Tag } from "../kit";
 
-// Settings → Integrations (Phase 4c §4b). ADMIN only; the server enforces it
-// on every /api/api-keys route, the Settings route guard is UX only.
+// Settings → Integrations (Phase 4c §4b; restyled on the kit in Phase 10,
+// behaviour unchanged, R14). ADMIN only; the server enforces it on every
+// /api/api-keys route, the Settings route guard is UX only.
 //
 // The plaintext key exists only in KeyDialog's local state, for as long as
 // the reveal step is open. It's never put in parent/global state, storage,
-// the URL or the console, and it's cleared on close and unmount.
+// the URL or the console, and it's cleared on close and unmount. While it's
+// shown, Escape, the scrim and the X can't close the dialog: only Done,
+// after "I've stored this key".
 
 const EXPIRY_OPTIONS = [
   { value: "30", label: "30 days" },
@@ -18,7 +21,7 @@ const EXPIRY_OPTIONS = [
 ];
 const ENDPOINT = `${API_BASE_URL}/external/v1/audit`;
 
-const fmt = (d) => (d ? format(new Date(d), "MMM d, yyyy") : "—");
+const fmt = (d) => (d ? format(new Date(d), "MMM d, yyyy") : "–");
 const fmtTime = (d) => (d ? format(new Date(d), "MMM d, yyyy, h:mm a") : "Never");
 
 function errorText(e) {
@@ -38,14 +41,9 @@ function CopyButton({ text, label = "Copy" }) {
     }
   };
   return (
-    <button
-      type="button"
-      onClick={copy}
-      className="inline-flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-[var(--border-default)] text-gray-700 dark:text-[var(--text-secondary)] hover:bg-gray-50 dark:hover:bg-[var(--bg-muted)] shrink-0"
-    >
-      {copied ? <Check className="h-4 w-4 text-brand-green" /> : <Copy className="h-4 w-4" />}
+    <Btn kind="outlined" icon={copied ? "status.check" : "ui.copy"} onClick={copy}>
       {copied ? "Copied" : label}
-    </button>
+    </Btn>
   );
 }
 
@@ -64,23 +62,20 @@ function KeyDialog({ target, onClose }) {
   // Clear the plaintext if the dialog is unmounted any other way.
   useEffect(() => () => setKey(null), []);
 
-  // While the key is shown, Esc must not close the dialog.
+  // While the key is shown, Esc must not close the dialog. (Window capture
+  // runs before the kit overlay's document listener.)
   useEffect(() => {
+    if (!key) return undefined;
     const onKey = (e) => {
       if (e.key !== "Escape") return;
-      if (key) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else {
-        onClose(false);
-      }
+      e.preventDefault();
+      e.stopPropagation();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [key, onClose]);
+  }, [key]);
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const submit = async () => {
     setError("");
     setSubmitting(true);
     const expiresInDays = expiry === "never" ? null : Number(expiry);
@@ -105,150 +100,109 @@ function KeyDialog({ target, onClose }) {
     onClose(true);
   };
 
-  const inputCls =
-    "w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-sm shadow-xs focus:ring-brand-blue focus:border-brand-blue";
+  if (key) {
+    return (
+      <Popout
+        open
+        onClose={() => {}}
+        dismissable={false}
+        className="ov-nox"
+        icon="ui.key"
+        tone="warning"
+        title="Copy your API key"
+        footer={
+          <footer>
+            <Btn kind="filled" icon="status.check" disabled={!stored} onClick={done}>
+              Done
+            </Btn>
+          </footer>
+        }
+      >
+        <div className="ov-form-stack">
+          <div className="ok-row-flex">
+            <Field className="ok-grow" readOnly value={key} aria-label="API key" inputClassName="ov-mono" onFocus={(e) => e.target.select()} />
+            <CopyButton text={key} />
+          </div>
+          <div className="ov-note" style={{ "--tone": "var(--error-text)" }}>
+            <span className="ov-note-h">
+              <Icon name="status.attention" size={16} />
+              Shown only once
+            </span>
+            <span>Store it in OrkaSecurity's secret settings now. If you lose it, regenerate a new one.</span>
+          </div>
+          <Check label="I've stored this key" checked={stored} onChange={setStored} />
+        </div>
+      </Popout>
+    );
+  }
 
   return (
-    <div className="scrim" onClick={() => !key && onClose(false)}>
-      <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-h">
-          <div className="mt grow flex items-center gap-2 font-semibold">
-            <KeyRound className="w-5 h-5 text-brand-blue" />
-            {key ? "Copy your API key" : isRegen ? `Regenerate "${target.name}"` : "Generate API key"}
-          </div>
-          {!key && (
-            <button onClick={() => onClose(false)} className="iconbtn" style={{ width: 32, height: 32 }}>
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        {key ? (
-          <div className="modal-b space-y-4">
-            <div className="flex gap-2">
-              <input
-                readOnly
-                value={key}
-                onFocus={(e) => e.target.select()}
-                className={`${inputCls} font-mono text-xs`}
-                aria-label="API key"
-              />
-              <CopyButton text={key} />
-            </div>
-            <div className="p-3 text-sm rounded-sm bg-red-50 dark:bg-red-950/20 text-brand-red border border-red-200 dark:border-red-900/30 flex gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>
-                This is the only time this key will be shown. Store it in OrkaSecurity's secret settings now.
-                If you lose it, regenerate a new one.
-              </span>
-            </div>
-            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-              <input type="checkbox" checked={stored} onChange={(e) => setStored(e.target.checked)} />
-              I've stored this key
-            </label>
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={done}
-                disabled={!stored}
-                className="bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Done
-              </button>
-            </div>
+    <Popout
+      open
+      onClose={() => onClose(false)}
+      icon="ui.key"
+      tone="brand"
+      title={isRegen ? `Regenerate "${target.name}"` : "Generate API key"}
+      action={isRegen ? "Regenerate" : "Generate"}
+      actionIcon={isRegen ? "ui.sync" : "ui.key"}
+      actionLoading={submitting}
+      actionDisabled={mfaCode.length !== 6 || (!isRegen && !name.trim())}
+      onSubmit={submit}
+      foot={error ? <span className="ov-inline-error" role="alert">{error}</span> : null}
+    >
+      <div className="ov-form-stack">
+        {isRegen ? (
+          <div className="ov-note" style={{ "--tone": "var(--warning-text)" }}>
+            <span className="ov-note-h">
+              <Icon name="status.attention" size={16} />
+              The current key (…{target.last4}) stops working at once
+            </span>
+            <span>
+              OrkaSecurity fails until you paste in the new one. For zero downtime, generate a second key, switch OrkaSecurity
+              to it, then revoke this one.
+            </span>
           </div>
         ) : (
-          <form onSubmit={submit} className="modal-b space-y-4">
-            {isRegen ? (
-              <p className="text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-                The current key (…{target.last4}) stops working immediately, so OrkaSecurity fails until you paste in
-                the new one. For zero downtime, generate a second key instead, switch OrkaSecurity to it, then revoke
-                this one.
-              </p>
-            ) : (
-              <div>
-                <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">Name</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={64}
-                  placeholder="e.g. OrkaSecurity production"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">Expires</label>
-              {isRegen && (
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-[var(--text-secondary)] mb-2">
-                  <input type="checkbox" checked={keepPeriod} onChange={(e) => setKeepPeriod(e.target.checked)} />
-                  Keep the current key's expiry period
-                </label>
-              )}
-              {(!isRegen || !keepPeriod) && (
-                <>
-                  <select value={expiry} onChange={(e) => setExpiry(e.target.value)} className={inputCls}>
-                    {EXPIRY_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                  {expiry === "never" && (
-                    <p className="mt-1 text-xs text-amber-600">
-                      A key that never expires stays valid until someone revokes it. Prefer an expiry and rotate.
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] block mb-1">
-                Authenticator code
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-                pattern="\d{6}"
-                maxLength={6}
-                placeholder="6-digit code"
-                value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
-                className={`${inputCls} font-mono tracking-widest w-40`}
-              />
-              <p className="mt-1 text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-                Required to create a long-lived credential.
-              </p>
-            </div>
-
-            {error && <p className="text-sm text-brand-red">{error}</p>}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => onClose(false)}
-                className="px-4 py-2 text-sm rounded-md border border-gray-300 dark:border-[var(--border-default)] hover:bg-gray-100 dark:hover:bg-gray-800"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || mfaCode.length !== 6 || (!isRegen && !name.trim())}
-                className="bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-              >
-                {submitting ? "Working..." : isRegen ? "Regenerate" : "Generate"}
-              </button>
-            </div>
-          </form>
+          <Field
+            label="Name"
+            icon="field.f-text"
+            required
+            maxLength={64}
+            placeholder="e.g. OrkaSecurity production"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         )}
+
+        {isRegen && <Check label="Keep the current key's expiry period" checked={keepPeriod} onChange={setKeepPeriod} />}
+        {(!isRegen || !keepPeriod) && (
+          <Field
+            label="Expires"
+            type="select"
+            icon="ui.calendar"
+            options={EXPIRY_OPTIONS}
+            value={expiry}
+            onChange={(e) => setExpiry(e.target.value)}
+            hint={expiry === "never" ? "A key that never expires stays valid until someone revokes it. Prefer an expiry and rotate." : undefined}
+          />
+        )}
+
+        <Field
+          label="Authenticator code"
+          icon="ui.lock"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          required
+          pattern="\d{6}"
+          maxLength={6}
+          placeholder="6-digit code"
+          inputClassName="ov-mono ov-otp-input"
+          hint="Required to create a long-lived credential."
+          value={mfaCode}
+          onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
+        />
       </div>
-    </div>
+    </Popout>
   );
 }
 
@@ -267,47 +221,26 @@ function RevokeDialog({ target, onClose }) {
     }
   };
   return (
-    <div className="scrim" onClick={() => onClose(false)}>
-      <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-h">
-          <div className="mt grow text-brand-red flex items-center gap-2 font-semibold">
-            <Trash2 className="w-5 h-5" />
-            Revoke "{target.name}"?
-          </div>
-        </div>
-        <div className="modal-b space-y-4">
-          <p className="text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-            OrkaSecurity will stop receiving audit logs immediately if it's using this key (…{target.last4}).
-          </p>
-          {error && <p className="text-sm text-brand-red">{error}</p>}
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => onClose(false)}
-              className="px-4 py-2 text-sm rounded-md border border-gray-300 dark:border-[var(--border-default)] hover:bg-gray-100 dark:hover:bg-gray-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={revoke}
-              disabled={working}
-              className="bg-brand-red hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm font-medium disabled:opacity-50"
-            >
-              {working ? "Revoking..." : "Revoke"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <Confirm
+      open
+      verb="Revoke"
+      object={target.name}
+      text={`OrkaSecurity stops receiving audit logs at once if it uses this key (…${target.last4}).`}
+      keepLabel="Cancel"
+      busy={working}
+      onCancel={() => onClose(false)}
+      onConfirm={revoke}
+    >
+      {error && (
+        <p className="ov-inline-error" role="alert">
+          {error}
+        </p>
+      )}
+    </Confirm>
   );
 }
 
-const STATUS_STYLE = {
-  ACTIVE: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
-  EXPIRED: "bg-gray-100 text-gray-700 dark:bg-[var(--bg-muted)] dark:text-[var(--text-secondary)]",
-  REVOKED: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300",
-};
+const STATUS_TONE = { ACTIVE: "success", EXPIRED: "neutral", REVOKED: "error" };
 
 export default function IntegrationsTab() {
   const [data, setData] = useState(null);
@@ -341,151 +274,134 @@ export default function IntegrationsTab() {
   const visible = showHistory ? keys : keys.filter((k) => k.status === "ACTIVE");
   const atLimit = data && data.activeCount >= data.maxActive;
 
+  const cols = [
+    { key: "name", label: "Name", render: (k) => <span className="ov-cell-main">{k.name}</span> },
+    { key: "last4", label: "Key", sortable: false, render: (k) => <span className="ov-mono">oksec_…{k.last4}</span> },
+    {
+      key: "createdAt",
+      label: "Created",
+      sortValue: (k) => new Date(k.createdAt).getTime(),
+      render: (k) => (
+        <span>
+          {fmt(k.createdAt)}
+          {k.createdBy && (
+            <span className="ov-cell-sub">
+              by {k.createdBy.name}
+              {!k.createdBy.active && " (deactivated)"}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: "expiresAt",
+      label: "Expires",
+      sortValue: (k) => (k.expiresAt ? new Date(k.expiresAt).getTime() : null),
+      render: (k) => (k.expiresAt ? fmt(k.expiresAt) : "Never"),
+    },
+    {
+      key: "lastUsedAt",
+      label: "Last used",
+      sortValue: (k) => (k.lastUsedAt ? new Date(k.lastUsedAt).getTime() : null),
+      render: (k) => fmtTime(k.lastUsedAt),
+    },
+    {
+      key: "status",
+      label: "Status",
+      render: (k) => (
+        <span>
+          <Tag tone={STATUS_TONE[k.status] || "neutral"}>{k.status.charAt(0) + k.status.slice(1).toLowerCase()}</Tag>
+          {k.status === "REVOKED" && k.revokedBy && <span className="ov-cell-sub">by {k.revokedBy.name}</span>}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      label: <span className="ok-sr">Actions</span>,
+      sortable: false,
+      num: true,
+      render: (k) =>
+        k.status === "ACTIVE" ? (
+          <span className="ov-row-actions">
+            <IconBtn icon="ui.sync" size="sm" label={`Regenerate ${k.name}`} tip="Regenerate" onClick={() => setDialog({ type: "regenerate", target: k })} />
+            <IconBtn icon="ui.trash" size="sm" label={`Revoke ${k.name}`} tip="Revoke" onClick={() => setDialog({ type: "revoke", target: k })} />
+          </span>
+        ) : null,
+    },
+  ];
+
   return (
-    <div className="bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)] mb-6">
-      <div className="px-6 py-5 border-b border-gray-200 dark:border-[var(--border-subtle)]">
-        <h3 className="text-lg leading-6 font-medium text-gray-900 dark:text-[var(--text-primary)]">
-          OrkaSecurity API keys
-        </h3>
-        <p className="mt-1 text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-          OrkaSecurity pulls OrkaVault's audit log over a read-only API using one of these keys. A key can only read
-          the audit log; it can't sign in or change anything. Send it only in the{" "}
-          <code className="font-mono">Authorization: Bearer</code> header.
-        </p>
-        <div className="mt-3 flex gap-2 items-center">
-          <input
+    <section className="ok-card">
+      <Head
+        icon="object.connector"
+        tone="brand"
+        title="OrkaSecurity API keys"
+        tools={
+          <>
+            {data && (
+              <span className="ov-sub ok-num">
+                {atLimit
+                  ? `Maximum of ${data.maxActive} active keys. Revoke one to create another.`
+                  : `${data.activeCount} of ${data.maxActive} active`}
+              </span>
+            )}
+            <Btn kind="filled" size="sm" icon="ui.key" onClick={() => setDialog({ type: "create" })} disabled={!data || atLimit}>
+              Generate key
+            </Btn>
+          </>
+        }
+      />
+
+      <div className="ov-form-stack">
+        <div className="ok-row-flex">
+          <Field
+            className="ok-grow"
             readOnly
             value={ENDPOINT}
-            className="flex-1 min-w-0 border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-[var(--bg-canvas)]"
             aria-label="Endpoint"
+            inputClassName="ov-mono"
+            hint="Read-only: the key can only read the audit log. Send it only in the Authorization: Bearer header."
           />
           <CopyButton text={ENDPOINT} />
         </div>
-      </div>
 
-      {data && !data.externalApiEnabled && (
-        <div className="px-6 py-3 bg-amber-50 dark:bg-amber-950/20 border-b border-amber-200 dark:border-amber-900/30 text-sm text-amber-800 dark:text-amber-300">
-          The external audit API is turned off on the server (kill switch), so every key is rejected right now. Keys
-          can still be managed here. See DEVHELP.md to enable it.
-        </div>
-      )}
-      {loadError && (
-        <div className="px-6 py-3 bg-red-50 border-b border-red-100 text-sm text-brand-red">{loadError}</div>
-      )}
-
-      <div className="overflow-x-auto custom-scrollbar">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-[var(--border-subtle)] text-sm">
-          <thead className="bg-gray-50 dark:bg-[var(--bg-canvas)]">
-            <tr>
-              {["Name", "Key", "Created", "Expires", "Last used", "Status", ""].map((h) => (
-                <th
-                  key={h}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase whitespace-nowrap"
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-            {!data ? (
-              <tr>
-                <td colSpan="7" className="px-4 py-4 text-center text-gray-500 dark:text-[var(--text-tertiary)]">
-                  {loadError ? "—" : "Loading..."}
-                </td>
-              </tr>
-            ) : visible.length === 0 ? (
-              <tr>
-                <td colSpan="7" className="px-4 py-4 text-center italic text-gray-500 dark:text-[var(--text-tertiary)]">
-                  No {showHistory ? "" : "active "}keys.
-                </td>
-              </tr>
-            ) : (
-              visible.map((k) => {
-                const active = k.status === "ACTIVE";
-                return (
-                  <tr key={k.id} className={active ? "" : "opacity-60"}>
-                    <td className="px-4 py-3 text-gray-900 dark:text-[var(--text-primary)] whitespace-nowrap">{k.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">oksec_…{k.last4}</td>
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500 dark:text-[var(--text-tertiary)]">
-                      {fmt(k.createdAt)}
-                      {k.createdBy && (
-                        <div className="text-xs">
-                          by {k.createdBy.name}
-                          {!k.createdBy.active && " (deactivated)"}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500 dark:text-[var(--text-tertiary)]">
-                      {k.expiresAt ? fmt(k.expiresAt) : "Never"}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500 dark:text-[var(--text-tertiary)]">
-                      {fmtTime(k.lastUsedAt)}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded-sm text-xs font-medium ${STATUS_STYLE[k.status]}`}>
-                        {k.status.charAt(0) + k.status.slice(1).toLowerCase()}
-                      </span>
-                      {k.status === "REVOKED" && k.revokedBy && (
-                        <div className="text-xs text-gray-500 dark:text-[var(--text-tertiary)] mt-0.5">
-                          by {k.revokedBy.name}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-right">
-                      {active && (
-                        <div className="inline-flex gap-3">
-                          <button
-                            onClick={() => setDialog({ type: "regenerate", target: k })}
-                            className="text-brand-blue hover:text-blue-700 inline-flex items-center gap-1"
-                            title="Regenerate"
-                          >
-                            <RefreshCw className="h-4 w-4" /> Regenerate
-                          </button>
-                          <button
-                            onClick={() => setDialog({ type: "revoke", target: k })}
-                            className="text-brand-red hover:text-red-700 inline-flex items-center gap-1"
-                            title="Revoke"
-                          >
-                            <Trash2 className="h-4 w-4" /> Revoke
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="px-6 py-4 bg-gray-50 dark:bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3">
-        <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-          <input type="checkbox" checked={showHistory} onChange={(e) => setShowHistory(e.target.checked)} />
-          Show history (revoked and expired keys)
-        </label>
-        <div className="flex items-center gap-3">
-          {data && (
-            <span className="text-xs text-gray-500 dark:text-[var(--text-tertiary)]">
-              {atLimit
-                ? `Maximum of ${data.maxActive} active API keys. Revoke one to create another.`
-                : `${data.activeCount} of ${data.maxActive} active`}
+        {data && !data.externalApiEnabled && (
+          <div className="ov-note" style={{ "--tone": "var(--warning-text)" }}>
+            <span className="ov-note-h">
+              <Icon name="status.attention" size={16} />
+              The external audit API is off on the server
             </span>
-          )}
-          <button
-            onClick={() => setDialog({ type: "create" })}
-            disabled={!data || atLimit}
-            className="inline-flex items-center gap-1 bg-brand-blue text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <KeyRound className="h-4 w-4" /> Generate key
-          </button>
-        </div>
+            <span>Every key is rejected right now (kill switch). Keys can still be managed here. See DEVHELP.md to enable it.</span>
+          </div>
+        )}
+        {loadError && (
+          <div className="ov-mpage-error" role="alert">
+            <span>{loadError}</span>
+          </div>
+        )}
+
+        {!data ? (
+          loadError ? (
+            <ErrorState text="Couldn't load the API keys." onRetry={load} />
+          ) : (
+            <Skeleton kind="row" n={3} />
+          )
+        ) : (
+          <Table
+            caption="API keys"
+            cols={cols}
+            rows={visible}
+            n={25}
+            empty={<Empty icon="ui.key" text={`No ${showHistory ? "" : "active "}keys.`} />}
+          />
+        )}
+
+        <Check label="Show revoked and expired keys" checked={showHistory} onChange={setShowHistory} />
       </div>
 
       {dialog?.type === "create" && <KeyDialog onClose={closeDialog} />}
       {dialog?.type === "regenerate" && <KeyDialog target={dialog.target} onClose={closeDialog} />}
       {dialog?.type === "revoke" && <RevokeDialog target={dialog.target} onClose={closeDialog} />}
-    </div>
+    </section>
   );
 }

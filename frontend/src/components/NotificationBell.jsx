@@ -1,8 +1,31 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Bell } from "lucide-react";
 import { format } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import api, { API_BASE_URL } from "../lib/api";
+import { Icon, IconBtn, Btn, ChipIcon, Popout, Empty } from "./kit";
+
+// Presentation only (Phase 7): the chip icon + tone per notification type.
+const notifLook = (type) => {
+  switch (type) {
+    case "ACCESS_REQUEST":
+      return { icon: "ui.inbox", tone: "brand" };
+    case "ACCESS_APPROVED":
+    case "REGISTRATION_APPROVED":
+      return { icon: "status.check", tone: "success" };
+    case "ACCESS_DENIED":
+    case "ACCESS_APPROVAL_EXPIRED":
+      return { icon: "ui.close", tone: "error" };
+    case "AUTH_IP_BLOCKED":
+      return { icon: "progress.shield", tone: "error" };
+    case "PASSWORD_WEAK":
+    case "OFFBOARDING_ALERT":
+    case "API_KEY_ALERT":
+    case "ROTATION_DUE":
+      return { icon: "ui.lock", tone: "warning" };
+    default:
+      return { icon: "ui.bell", tone: "neutral" };
+  }
+};
 
 // Map notification types to the page where the admin/user should go
 const getNotifRoute = (type) => {
@@ -21,6 +44,8 @@ const getNotifRoute = (type) => {
       return "/users";
     case "API_KEY_ALERT":
       return "/settings?tab=integrations";
+    case "AUTH_IP_BLOCKED":
+      return "/settings?tab=policies";
     // ROTATION_DUE and REGISTRATION_APPROVED will return null to trigger the popup modal
     default:
       return null;
@@ -190,39 +215,60 @@ export default function NotificationBell() {
     }
   };
 
+  // Phase 7 restyle (DS SHELL §2 "Alerts"): the bell in the top cluster with
+  // a red count, alerts as a raised list (blue dot unread, green once seen).
+  // Everything above this line is the unchanged fetch / SSE / poll logic.
   return (
-    <div className="menu-anchor" ref={containerRef}>
-      <button onClick={() => setIsOpen(!isOpen)} className="iconbtn" aria-label="Alerts">
-        <Bell width={18} height={18} />
-        {unreadCount > 0 && <span className="badge">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+    <div className="ok-anchor" ref={containerRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className="iconbtn bell"
+        aria-label={`Alerts${unreadCount ? `, ${unreadCount} unread` : ""}`}
+        aria-haspopup="true"
+        aria-expanded={isOpen}
+        data-tip="Alerts"
+      >
+        <Icon name="ui.bell" size={18} />
+        {unreadCount > 0 && <span className="badge-red ok-breathe">{unreadCount > 9 ? "9+" : unreadCount}</span>}
       </button>
 
       {isOpen && (
-        <div className="menu right" style={{ width: 320, maxWidth: "calc(100vw - 24px)" }}>
-          <div className="menu-label">
-            <span>Alerts</span>
+        <div className="ok-menu right ok-alerts">
+          <div className="ov-alerts-head">
+            <span className="ok-kicker">Alerts</span>
             {unreadCount > 0 && (
-              <a onClick={markAllRead} style={{ cursor: "pointer" }}>Mark all read</a>
+              <Btn kind="text" size="sm" onClick={markAllRead}>
+                Mark all read
+              </Btn>
             )}
           </div>
-          <div className="max-h-96 overflow-y-auto scroll-area">
+          <div className="ov-alerts-list scroll-area">
             {notifications.length === 0 ? (
-              <div className="p-4 text-sm text-muted text-center">No notifications</div>
+              <Empty icon="ui.bell" text="No alerts. New ones land here." />
             ) : (
               notifications.map((notif) => {
                 const hasRoute = !!getNotifRoute(notif.type);
+                const look = notifLook(notif.type);
                 return (
-                  <div key={notif.id} onClick={() => handleNotifClick(notif)} className={`notif ${notif.read ? "read" : ""}`}>
-                    <span className="dotcol"><i /></span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex justify-between items-start gap-2">
-                        <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>{notif.title}</p>
-                        {hasRoute && <span className="text-xs shrink-0 mt-0.5" style={{ color: "var(--brand-text)" }}>View →</span>}
-                      </div>
-                      <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{notif.body}</p>
-                      <p className="text-xs mt-1 text-muted">{format(new Date(notif.createdAt), "MMM d, yyyy, h:mm a")}</p>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    key={notif.id}
+                    onClick={() => handleNotifClick(notif)}
+                    className="ok-alert"
+                    data-seen={!!notif.read}
+                  >
+                    <span className="seen" role="img" aria-label={notif.read ? "Seen" : "Unread"} />
+                    <ChipIcon icon={look.icon} tone={look.tone} />
+                    <span className="ok-grow min-w-0">
+                      <span className="t ok-ell" style={{ display: "block" }}>{notif.title}</span>
+                      <span className="ov-alert-body">{notif.body}</span>
+                      <span className="w">
+                        {format(new Date(notif.createdAt), "MMM d, h:mm a")}
+                        {hasRoute && " · View"}
+                      </span>
+                    </span>
+                  </button>
                 );
               })
             )}
@@ -230,28 +276,24 @@ export default function NotificationBell() {
         </div>
       )}
 
-      {selectedNotif && (
-        <div className="scrim" onClick={() => setSelectedNotif(null)}>
-          <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-b">
-              <div className="mt" style={{ marginBottom: 8 }}>{selectedNotif.title}</div>
-              <p className="text-xs text-muted mb-4">
-                {format(new Date(selectedNotif.createdAt), "MMMM d, yyyy 'at' h:mm a")}
-              </p>
-              <div className="text-sm p-4 rounded-md whitespace-pre-wrap" style={{ color: "var(--text-secondary)", background: "var(--bg-surface-sunken)", border: "1px solid var(--border-subtle)" }}>
-                {selectedNotif.body}
-              </div>
-            </div>
-            <div className="modal-f">
-              <button onClick={() => setSelectedNotif(null)} className="btn btn-primary">Close</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Popout
+        open={!!selectedNotif}
+        onClose={() => setSelectedNotif(null)}
+        title={selectedNotif?.title || ""}
+        hint={selectedNotif ? format(new Date(selectedNotif.createdAt), "MMMM d, yyyy 'at' h:mm a") : undefined}
+        icon={selectedNotif ? notifLook(selectedNotif.type).icon : "ui.bell"}
+        tone={selectedNotif ? notifLook(selectedNotif.type).tone : "brand"}
+        action="Close"
+        closeOnly
+      >
+        <p className="whitespace-pre-wrap" style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--text-secondary)" }}>
+          {selectedNotif?.body}
+        </p>
+      </Popout>
 
       {toasts.length > 0 && (
         // Anchored to the bell itself (same spot the Alerts dropdown opens
-        // from, via .menu-anchor's position:relative on the wrapper), not
+        // from, via .ok-anchor's position:relative on the wrapper), not
         // a viewport corner — so it visibly comes from the bell icon.
         <div
           style={{
@@ -273,13 +315,13 @@ export default function NotificationBell() {
                 dismissToast(t.id);
                 navigate("/vault");
               }}
-              className="notif"
+              className="ov-bell-toast"
               style={{
                 cursor: "pointer",
                 background: "var(--bg-surface-raised)",
-                border: "1px solid var(--border-subtle)",
+                border: "1px solid var(--hairline)",
                 borderRadius: "var(--radius-md)",
-                boxShadow: "var(--shadow-lg)",
+                boxShadow: "var(--shadow-pop)",
                 padding: 12,
                 display: "flex",
                 gap: 8,
@@ -289,21 +331,20 @@ export default function NotificationBell() {
                 transition: `opacity ${TOAST_FADE_MS}ms ease, transform ${TOAST_FADE_MS}ms ease`,
               }}
             >
-              <span className="dotcol"><i /></span>
+              <ChipIcon icon="status.check" tone="success" />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>{t.title}</p>
+                <p className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>{t.title}</p>
                 <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{t.body}</p>
               </div>
-              <button
+              <IconBtn
+                icon="ui.close"
+                label="Dismiss"
+                size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
                   dismissToast(t.id);
                 }}
-                aria-label="Dismiss"
-                style={{ color: "var(--text-tertiary)", lineHeight: 1, fontSize: 16, padding: 2 }}
-              >
-                ×
-              </button>
+              />
             </div>
           ))}
         </div>

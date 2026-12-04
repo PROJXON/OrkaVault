@@ -1,229 +1,215 @@
 import React, { useState, useEffect, useMemo } from "react";
 import api from "../lib/api";
 import { format } from "date-fns";
+import { Empty, ErrorState, Field, FilterBar, Head, Skeleton, Table, Tag } from "../components/kit";
+
+/*
+ * Audit (Phase 10, ADMIN). Page app: one filter bar (actor + action pills ·
+ * category chips with counts · date segment), then the log table. The
+ * action → category map comes from the server's catalog
+ * (GET /api/docs/rest-api, ADMIN, the same config/auditActions.ts the REST
+ * API page shows), so a new action lands in the right chip with no frontend
+ * change. If that call fails the chips are left out; the table still works.
+ */
 
 // Phase 4c: the user/account FK is nulled when either is deleted, so fall
 // back to the snapshots stamped at write time.
 const actorLabel = (log) => log.user?.name || log.actorEmail || log.metadata?.attemptedEmail || "System";
-const accountLabel = (log) => log.account?.name || log.accountName || "-";
+const accountLabel = (log) => log.account?.name || log.accountName || "–";
 
 const formatAction = (action) => {
-  if (!action) return "-";
+  if (!action) return "–";
   return action
     .split("_")
     .map((word) => word.charAt(0) + word.slice(1).toLowerCase())
     .join(" ");
 };
 
+const CATEGORY_ICON = {
+  Authentication: "ui.login",
+  Users: "object.people",
+  Credentials: "ui.key",
+  Access: "object.approval",
+  "Policies & content": "object.policy",
+  "Organization settings": "ui.settings",
+  "API keys": "object.connector",
+  "External API": "object.webhook",
+  "Workspace monitoring": "ui.bell-ring",
+  System: "object.automation",
+};
+
+const DAY = 24 * 60 * 60 * 1000;
+const startOfToday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
 export default function Audit() {
   const [logs, setLogs] = useState([]);
+  const [catalog, setCatalog] = useState(null); // { [action]: category }
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filterAction, setFilterAction] = useState("");
   const [filterUser, setFilterUser] = useState("");
-  const [filterDate, setFilterDate] = useState("");
+  const [categories, setCategories] = useState([]);
+  const [range, setRange] = useState("all");
+
+  const fetchLogs = async () => {
+    setLoadError(false);
+    setLoading(true);
+    try {
+      const { data } = await api.get("/audit?limit=200");
+      setLogs(data);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchLogs = async () => {
-      try {
-        const { data } = await api.get("/audit?limit=200");
-        setLogs(data);
-      } catch (e) {
-        console.error("Failed to load audit logs");
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchLogs();
+    api
+      .get("/docs/rest-api")
+      .then(({ data }) => {
+        const map = {};
+        for (const g of data.actions || []) for (const a of g.actions) map[a.action] = g.category;
+        setCatalog(map);
+      })
+      .catch(() => setCatalog(null));
   }, []);
 
-  const uniqueActions = useMemo(() => [...new Set(logs.map((l) => l.action).filter(Boolean))], [logs]);
-  const uniqueUsers = useMemo(() => [...new Set(logs.map(actorLabel).filter(Boolean))], [logs]);
+  const categoryOf = (log) => catalog?.[log.action] || "Other";
 
-  const filteredLogs = useMemo(() => {
-    return logs.filter((log) => {
-      let match = true;
-      if (filterAction && log.action !== filterAction) match = false;
-      if (filterUser && actorLabel(log) !== filterUser) match = false;
-      if (filterDate) {
-        const logDateStr = new Date(log.timestamp).toISOString().split("T")[0];
-        if (logDateStr !== filterDate) match = false;
-      }
-      return match;
-    });
-  }, [logs, filterAction, filterUser, filterDate]);
+  const uniqueActions = useMemo(() => [...new Set(logs.map((l) => l.action).filter(Boolean))].sort(), [logs]);
+  const uniqueUsers = useMemo(() => [...new Set(logs.map(actorLabel).filter(Boolean))].sort(), [logs]);
+
+  const inRange = (log) => {
+    if (range === "all") return true;
+    const t = new Date(log.timestamp).getTime();
+    if (range === "today") return t >= startOfToday();
+    if (range === "7d") return t >= Date.now() - 7 * DAY;
+    return t >= Date.now() - 30 * DAY;
+  };
+
+  // Chip counts reflect the other filters, so a chip never promises rows
+  // the table won't show.
+  const baseLogs = useMemo(
+    () =>
+      logs.filter(
+        (log) => (!filterAction || log.action === filterAction) && (!filterUser || actorLabel(log) === filterUser) && inRange(log),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [logs, filterAction, filterUser, range],
+  );
+  const filteredLogs = categories.length ? baseLogs.filter((l) => categories.includes(categoryOf(l))) : baseLogs;
+
+  const chipItems = useMemo(() => {
+    if (!catalog) return [];
+    const counts = {};
+    for (const l of baseLogs) counts[categoryOf(l)] = (counts[categoryOf(l)] || 0) + 1;
+    const names = [...new Set([...Object.values(catalog), ...Object.keys(counts)])];
+    return names
+      .filter((c) => counts[c] || categories.includes(c))
+      .map((c) => ({ value: c, label: c, icon: CATEGORY_ICON[c] || "ui.tags", n: counts[c] || 0 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog, baseLogs, categories]);
+
+  const anyFilter = filterAction || filterUser || categories.length || range !== "all";
+  const clearAll = () => {
+    setFilterAction("");
+    setFilterUser("");
+    setCategories([]);
+    setRange("all");
+  };
+
+  const cols = [
+    {
+      key: "timestamp",
+      label: "When",
+      sortValue: (l) => new Date(l.timestamp).getTime(),
+      render: (l) => <span data-tip={new Date(l.timestamp).toLocaleString()}>{format(new Date(l.timestamp), "MMM d, yyyy, h:mm a")}</span>,
+    },
+    {
+      key: "action",
+      label: "Action",
+      render: (l) => (
+        <Tag icon={catalog ? CATEGORY_ICON[categoryOf(l)] || "ui.tags" : undefined} className="ov-mono">
+          {formatAction(l.action)}
+        </Tag>
+      ),
+    },
+    { key: "actor", label: "Actor", sortValue: actorLabel, render: (l) => <span className="ov-cell-main">{actorLabel(l)}</span> },
+    { key: "department", label: "Department", sortValue: (l) => l.user?.department, render: (l) => l.user?.department || <span className="ov-sub">–</span> },
+    { key: "account", label: "Entry", sortValue: accountLabel, render: accountLabel },
+    { key: "ipAddress", label: "IP address", render: (l) => <span className="ov-mono">{l.ipAddress || "–"}</span> },
+  ];
 
   return (
-    <div className="max-w-7xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-[var(--text-primary)]">
-          Immutable Audit Log
-        </h1>
-        <p className="mt-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-          A comprehensive record of every security event and action taken in
-          OrkaVault.
-        </p>
-      </div>
+    <div className="page ov-mpage">
+      <div className="page-inner">
+        <FilterBar
+          pills={
+            <>
+              <Field
+                type="select"
+                aria-label="Actor"
+                placeholder="All actors"
+                options={uniqueUsers}
+                value={filterUser}
+                onChange={(e) => setFilterUser(e.target.value)}
+              />
+              <Field
+                type="select"
+                aria-label="Action"
+                placeholder="All actions"
+                options={uniqueActions.map((a) => ({ value: a, label: formatAction(a) }))}
+                value={filterAction}
+                onChange={(e) => setFilterAction(e.target.value)}
+              />
+            </>
+          }
+          chips={{
+            items: chipItems,
+            selected: categories,
+            onToggle: (c) => setCategories((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c])),
+          }}
+          seg={{
+            label: "Date range",
+            value: range,
+            onChange: setRange,
+            items: [
+              { value: "today", label: "Today" },
+              { value: "7d", label: "7 days" },
+              { value: "30d", label: "30 days" },
+              { value: "all", label: "All" },
+            ],
+          }}
+        />
 
-      <div className="mb-6 flex flex-wrap gap-4 bg-white dark:bg-[var(--bg-surface)] p-4 shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Action</label>
-          <select
-            value={filterAction}
-            onChange={(e) => setFilterAction(e.target.value)}
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          >
-            <option value="">All Actions</option>
-            {uniqueActions.map(action => (
-                <option key={action} value={action}>{formatAction(action)}</option>
-            ))}
-          </select>
-        </div>
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Actor</label>
-          <select
-            value={filterUser}
-            onChange={(e) => setFilterUser(e.target.value)}
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          >
-            <option value="">All Users</option>
-            {uniqueUsers.map(user => (
-                <option key={user} value={user}>{user}</option>
-            ))}
-          </select>
-        </div>
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">Date</label>
-          <input
-            type="date"
-            value={filterDate}
-            onChange={(e) => setFilterDate(e.target.value)}
-            className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-          />
-        </div>
-        <div className="flex items-end">
-          <button
-             onClick={() => { setFilterAction(""); setFilterUser(""); setFilterDate(""); }}
-             className="px-4 py-2 border border-gray-300 dark:border-[var(--border-default)] shadow-xs text-sm font-medium rounded-md text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden whitespace-nowrap"
-          >
-            Clear Filters
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile: one card per log entry instead of a wide table */}
-      <div className="row-cards md:hidden">
-        {loading ? (
-          <div className="text-sm text-center py-6 text-muted">Loading...</div>
-        ) : filteredLogs.length === 0 ? (
-          <div className="text-sm text-center py-6 text-muted">No logs found matching filters</div>
-        ) : (
-          filteredLogs.map((log) => (
-            <div key={log.id} className="row-card">
-              <div className="row-card-title">
-                <span className="badge-pill font-mono">{formatAction(log.action)}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Timestamp</span>
-                <span className="rcf-value" title={new Date(log.timestamp).toLocaleString()}>
-                  {format(new Date(log.timestamp), "MMM d, yyyy, h:mm a")}
-                </span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Actor</span>
-                <span className="rcf-value">{actorLabel(log)}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Department</span>
-                <span className="rcf-value">{log.user?.department || "-"}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Target Account</span>
-                <span className="rcf-value">{accountLabel(log)}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">IP Address</span>
-                <span className="rcf-value font-mono">{log.ipAddress || "-"}</span>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className="hidden md:block bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="overflow-x-auto custom-scrollbar">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-          <thead className="bg-gray-50 dark:bg-[var(--bg-canvas)]">
-            <tr>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Timestamp
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Action
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Actor
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Department
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Target Account
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                IP Address
-              </th>
-            </tr>
-          </thead>
-          <tbody className="bg-white dark:bg-[var(--bg-surface)] divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-            {loading ? (
-              <tr>
-                <td
-                  colSpan="6"
-                  className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]"
-                >
-                  Loading...
-                </td>
-              </tr>
-            ) : filteredLogs.length === 0 ? (
-               <tr>
-                <td
-                  colSpan="6"
-                  className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]"
-                >
-                  No logs found matching filters
-                </td>
-              </tr>
-            ) : (
-              filteredLogs.map((log) => (
-                <tr key={log.id} className="hover:bg-gray-50 dark:bg-[var(--bg-canvas)]">
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    <div title={new Date(log.timestamp).toLocaleString()}>
-                      {format(new Date(log.timestamp), "MMM d, yyyy, h:mm a")}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className="bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)] px-2 py-1 rounded-sm text-xs font-mono">
-                      {formatAction(log.action)}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-[var(--text-primary)]">
-                    {actorLabel(log)}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {log.user?.department || "-"}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {accountLabel(log)}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)] font-mono">
-                    {log.ipAddress || "-"}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        </div>
+        <section className="ok-card">
+          <Head icon="ui.history" tone="brand" title="Audit log" tools={<span className="ov-sub ok-num">{filteredLogs.length}</span>} />
+          {loading ? (
+            <Skeleton kind="row" n={8} />
+          ) : loadError ? (
+            <ErrorState text="Couldn't load the audit log." onRetry={fetchLogs} />
+          ) : (
+            <Table
+              caption="Audit log, newest first"
+              cols={cols}
+              rows={filteredLogs}
+              n={50}
+              empty={
+                <Empty
+                  icon={anyFilter ? "ui.filter" : "ui.history"}
+                  text={anyFilter ? "No events match these filters." : "No events recorded yet."}
+                  action={anyFilter ? { label: "Clear filters", icon: "ui.close", onClick: clearAll } : undefined}
+                />
+              }
+            />
+          )}
+        </section>
       </div>
     </div>
   );

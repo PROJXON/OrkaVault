@@ -10,7 +10,10 @@ import {
 } from "../middleware/auth";
 import { notifyUser } from "../services/notifications";
 import { asString } from "../utils/reqValue";
-import { writeAudit, auditRows } from "../services/audit";
+import { writeAudit, writeAuditSafe, auditRows } from "../services/audit";
+import { checkTotp, TOTP_ERRORS } from "../services/mfaGuard";
+import { apiKeyStepUpLimiter } from "../middleware/rateLimit";
+import { ipBlockGuard } from "../services/authThrottle";
 
 const router = Router();
 
@@ -20,6 +23,16 @@ const actor = (req: AuthenticatedRequest) => ({
   actorEmail: req.user!.email,
   req,
 });
+
+// Never send credentials or MFA secrets to the browser, not even to admins.
+// Every route here that returns a User row goes through this.
+function safeUser<T extends Record<string, unknown>>(u: T) {
+  const { passwordHash, mfaSecret, mfaPendingSecret, ...rest } = u;
+  void passwordHash;
+  void mfaSecret;
+  void mfaPendingSecret;
+  return rest;
+}
 
 // GET /api/users — list all users [ADMIN]
 router.get(
@@ -31,7 +44,7 @@ router.get(
       orderBy: { createdAt: "desc" },
       include: { managedCollections: true },
     });
-    res.json(users.map((u) => ({ ...u, passwordHash: undefined })));
+    res.json(users.map((u) => safeUser(u)));
   },
 );
 
@@ -47,6 +60,102 @@ router.get(
       res.json({ count });
     } catch {
       res.status(500).json({ error: "Failed to count pending users." });
+    }
+  },
+);
+
+// GET /api/users/mfa/reset-status — how many users still have to enroll a
+// new MFA secret after a forced reset [ADMIN]
+router.get(
+  "/mfa/reset-status",
+  requireAuth,
+  requireRole("ADMIN"),
+  async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const [pending, total] = await Promise.all([
+        prisma.user.count({ where: { mfaResetRequired: true, active: true } }),
+        prisma.user.count({ where: { active: true } }),
+      ]);
+      res.json({ pending, total });
+    } catch {
+      res.status(500).json({ error: "Failed to load the MFA reset status." });
+    }
+  },
+);
+
+// POST /api/users/mfa/force-reset — every user (the calling admin too) must
+// enroll a new MFA secret [ADMIN]. In one transaction:
+//  - flags every user that has MFA on (mfaResetRequired). They still sign in
+//    with their current factor, so the account never drops to password-only;
+//    after sign-in requireAuth allows nothing but MFA setup.
+//  - signs everyone out (tokensValidAfter = now), so a session opened with a
+//    leaked secret must pass a password check again.
+//  - removes every remembered device, so none skip the TOTP challenge.
+// Users without MFA yet are already held at setup; they only get signed out.
+// Body: {mfaCode: string, reason?: string}. mfaCode is a fresh code from the
+// admin's own authenticator (step-up, OWASP A07/ASVS 2.x): a hijacked admin
+// session alone can't sign the whole company out. Wrong codes count toward
+// the admin's MFA lockout (services/mfaGuard.ts) and the step-up limiter.
+router.post(
+  "/mfa/force-reset",
+  ipBlockGuard,
+  requireAuth,
+  requireRole("ADMIN"),
+  apiKeyStepUpLimiter,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const rawReason = req.body?.reason;
+    if (rawReason !== undefined && typeof rawReason !== "string") {
+      res.status(400).json({ error: "reason must be text." });
+      return;
+    }
+    const reason = (rawReason ?? "").trim().slice(0, 300) || undefined;
+
+    try {
+      const me = await prisma.user.findUnique({
+        where: { id: req.user!.id },
+        select: { mfaEnabled: true, mfaSecret: true },
+      });
+      const check =
+        me?.mfaEnabled && me.mfaSecret ? await checkTotp(req.user!.id, req.body?.mfaCode, me.mfaSecret) : null;
+      if (check !== "ok") {
+        await writeAuditSafe({
+          action: "MFA_RESET_STEPUP_FAILED",
+          ...actor(req),
+          metadata: {
+            reason: check === null ? "MFA_NOT_ENABLED" : check === "replay" ? "REPLAY" : check === "locked" ? "LOCKED" : "BAD_CODE",
+          },
+        });
+        res
+          .status(check === "locked" ? 429 : 403)
+          .json({ error: check === null ? "Your MFA isn't set up." : TOTP_ERRORS[check], code: "STEP_UP_FAILED" });
+        return;
+      }
+
+      // JWT iat has 1-second resolution. Round the cutoff UP to the next
+      // second so every token issued before this moment is rejected; a
+      // sign-in later in this same second just has to sign in again.
+      const cutoff = new Date((Math.floor(Date.now() / 1000) + 1) * 1000);
+      const result = await prisma.$transaction(async (tx) => {
+        const flagged = await tx.user.updateMany({
+          where: { mfaEnabled: true },
+          data: { mfaResetRequired: true, mfaPendingSecret: null },
+        });
+        await tx.user.updateMany({ data: { tokensValidAfter: cutoff } });
+        const devices = await tx.mfaDevice.deleteMany({});
+        await writeAudit(
+          {
+            action: "MFA_RESET_FORCED",
+            ...actor(req),
+            metadata: { usersFlagged: flagged.count, devicesRemoved: devices.count, ...(reason && { reason }) },
+          },
+          tx,
+        );
+        return { usersFlagged: flagged.count, devicesRemoved: devices.count };
+      });
+      res.json(result);
+    } catch (error) {
+      console.error("[MFA Force Reset]", error);
+      res.status(500).json({ error: "Failed to require a new MFA enrollment." });
     }
   },
 );
@@ -76,7 +185,7 @@ router.patch(
       );
       res.json({
         message: "User approved.",
-        user: { ...user, passwordHash: undefined },
+        user: safeUser(user),
       });
     } catch {
       res.status(404).json({ error: "User not found." });
@@ -102,7 +211,7 @@ router.patch(
       });
       res.json({
         message: "User registration declined.",
-        user: { ...user, passwordHash: undefined },
+        user: safeUser(user),
       });
     } catch {
       res.status(404).json({ error: "User not found." });
@@ -152,7 +261,7 @@ router.patch(
       }
       res.json({
         message: "Role updated.",
-        user: { ...user, passwordHash: undefined },
+        user: safeUser(user),
       });
     } catch {
       res.status(404).json({ error: "User not found." });
@@ -191,7 +300,7 @@ router.patch(
       });
       res.json({
         message: "End date updated.",
-        user: { ...user, passwordHash: undefined },
+        user: safeUser(user),
       });
     } catch {
       res.status(404).json({ error: "User not found." });
@@ -343,7 +452,7 @@ router.patch(
           metadata: { targetUserId: updated.id, fields },
         });
       }
-      res.json({ ...updated, passwordHash: undefined });
+      res.json(safeUser(updated));
     } catch (e) {
       console.error("[Profile Update Error]", e);
       res.status(400).json({ error: "Failed to update profile. Please check the provided data." });

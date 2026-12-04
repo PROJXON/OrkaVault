@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { CheckCircle } from "lucide-react";
 import api from "../lib/api";
+import { Btn } from "./kit";
 
 // Shared by BulkImportModal (right after an import) and QrPendingModal
 // (any time later) — both just hand it a flat [{id, name}] list of
@@ -83,19 +84,18 @@ export default function QrUploadList({ accounts, onSaved }) {
           );
         })}
       </div>
-      {qrError && <p className="text-xs mt-2" style={{ color: "var(--error-text)" }}>{qrError}</p>}
-      <button
-        type="button"
+      {qrError && <p className="ov-inline-error mt-2">{qrError}</p>}
+      <Btn
+        kind="filled"
+        size="sm"
+        icon="ui.upload"
+        className="mt-3"
         onClick={handleSaveQrCodes}
-        disabled={qrSaving || qrFilesStagedCount === 0}
-        className="btn btn-primary btn-sm mt-3"
+        loading={qrSaving}
+        disabled={qrFilesStagedCount === 0}
       >
-        {qrSaving
-          ? "Saving..."
-          : `Save QR Code${qrFilesStagedCount === 1 ? "" : "s"}${
-              qrFilesStagedCount ? ` (${qrFilesStagedCount})` : ""
-            }`}
-      </button>
+        {`Save QR code${qrFilesStagedCount === 1 ? "" : "s"}${qrFilesStagedCount ? ` (${qrFilesStagedCount})` : ""}`}
+      </Btn>
     </div>
   );
 }

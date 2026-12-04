@@ -15,6 +15,7 @@ import Register from "./pages/Register";
 import LegalPage from "./pages/legal/LegalPage";
 import { LegalVersionList, LegalVersionView } from "./pages/legal/LegalVersions";
 import DashboardLayout from "./components/DashboardLayout";
+import Home from "./pages/Home";
 import Vault from "./pages/Vault";
 import Requests from "./pages/Requests";
 import Approvals from "./pages/Approvals";
@@ -32,8 +33,14 @@ import DocsHome from "./pages/documentation/DocsHome";
 import RestApiDocs from "./pages/documentation/RestApiDocs";
 import PoliciesIndex from "./pages/documentation/PoliciesIndex";
 import PolicyDoc from "./pages/documentation/PolicyDoc";
+import { PopProvider, ConfirmProvider, TooltipLayer } from "./components/kit";
 
 import { useLocation } from "react-router-dom";
+
+// Kit gallery (Phase 6 §3): dev builds only. In a production build
+// import.meta.env.DEV is the literal `false`, so the route and this dynamic
+// import are dropped and KitGallery never reaches the bundle.
+const KitGallery = import.meta.env.DEV ? React.lazy(() => import("./pages/KitGallery")) : null;
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useAuth();
@@ -56,13 +63,13 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     return <SystemUseNotice pending={user.pendingAcceptances} />;
   }
 
-  // Force MFA setup redirect
-  if (!user.mfaEnabled && location.pathname !== "/profile") {
+  // Force MFA setup redirect (also when an admin required a new enrollment)
+  if ((!user.mfaEnabled || user.mfaResetRequired) && location.pathname !== "/profile") {
     return <Navigate to="/profile" replace />;
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role))
-    return <Navigate to="/vault" />;
+    return <Navigate to="/home" />;
 
   return children;
 };
@@ -75,6 +82,16 @@ const AppRoutes = () => {
       <Route path="/legal/:page" element={<LegalPage />} />
       <Route path="/legal/:page/versions" element={<LegalVersionList />} />
       <Route path="/legal/:page/versions/:version" element={<LegalVersionView />} />
+      {import.meta.env.DEV && (
+        <Route
+          path="/dev/kit"
+          element={
+            <React.Suspense fallback={null}>
+              <KitGallery />
+            </React.Suspense>
+          }
+        />
+      )}
 
       <Route
         path="/"
@@ -84,7 +101,10 @@ const AppRoutes = () => {
           </ProtectedRoute>
         }
       >
-        <Route index element={<Navigate to="/vault" />} />
+        {/* Home is the landing page for every role (Phase 9): sign-in,
+            registration and the policy/MFA gates all continue to "/". */}
+        <Route index element={<Navigate to="/home" replace />} />
+        <Route path="home" element={<Home />} />
         <Route path="vault" element={<Vault />} />
         <Route path="requests" element={<Requests />} />
         <Route path="profile" element={<Profile />} />
@@ -97,11 +117,11 @@ const AppRoutes = () => {
         <Route path="docs/policies" element={<PoliciesIndex />} />
         <Route path="docs/policies/:page" element={<PolicyDoc />} />
 
-        {/* MANAGER & ADMIN routes */}
+        {/* MANAGER & ADMIN routes (the Manage console is ADMIN-only since Phase 10) */}
         <Route
           path="manage"
           element={
-            <ProtectedRoute allowedRoles={["MANAGER", "ADMIN"]}>
+            <ProtectedRoute allowedRoles={["ADMIN"]}>
               <ManageConsole />
             </ProtectedRoute>
           }
@@ -192,13 +212,20 @@ const Router = window.location.protocol === "file:" ? HashRouter : BrowserRouter
 
 // ConsentBanner sits inside the router so its legal links can navigate.
 // ContentProvider serves the published policy/banner text (Phase 4b).
+// Kit (Phase 6): PopProvider = usePop() pop badges; ConfirmProvider =
+// useConfirm() destructive confirms; TooltipLayer = every data-tip tooltip.
 const App = () => (
   <AuthProvider>
     <ContentProvider>
-      <Router>
-        <ConsentBanner />
-        <AppRoutes />
-      </Router>
+      <PopProvider>
+        <ConfirmProvider>
+          <Router>
+            <TooltipLayer />
+            <ConsentBanner />
+            <AppRoutes />
+          </Router>
+        </ConfirmProvider>
+      </PopProvider>
     </ContentProvider>
   </AuthProvider>
 );

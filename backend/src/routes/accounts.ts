@@ -1256,8 +1256,10 @@ router.patch(
       if (isBecomingSSO) {
         // If SSO, ensure we have the SSO secretRef, ignore password
         updateData.secretRef = "SSO_ONLY";
+        // Same neutral 100/STRONG as create: HealthLabel has no "SSO" value
+        // (writing one made every edit of an SSO entry fail with a 500).
         updateData.healthScore = 100;
-        updateData.healthLabel = "SSO";
+        updateData.healthLabel = "STRONG";
         updateData.passwordHash = null;
         if (account.secretRef !== "SSO_ONLY") {
           deleteSecret(account.secretRef).catch(console.error); // Clean up old secret

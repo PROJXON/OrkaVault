@@ -1,0 +1,714 @@
+/* ============================================================================
+   OrkaVault styles on top of OrkaOS Design System V2.
+   Imported by src/index.css after styles/orkaos-v2/tokens.css. The vendored
+   DS files are never edited; anything app-specific or overriding goes here.
+
+   Every token used below is a V2 token (MIGRATION-V1-TO-V2 §1.2 leaving
+   tokens were switched to their V2 names in Phase 5, so no token aliases
+   are needed). Our own classes are `ov-*`; the DS parts are `ok-*` and
+   the DS shell classes (orka-v2.css). No literal colours outside :root
+   (the print fallbacks at the end are the one exception).
+   ========================================================================== */
+
+/* ---- Tokens orka-v2.css still uses but tokens.css no longer defines ----
+   --brand-ring: the date picker's focus/open ring (orka-v2.css 1192/1214/
+   1292). The DS's MIGRATION §1.2 lists it as removed, but the kit CSS was
+   never updated, so we define it here (Phase 6 §0). */
+:root { --brand-ring: color-mix(in srgb, var(--brand) 40%, transparent); }
+
+/* ---- Global V2 behaviour. orka-v2.css (imported since Phase 6, in the
+   components layer) has the same focus rule; this base-layer copy keeps the
+   outline on elements its later component rules don't cover. ---- */
+@layer base {
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: var(--focus-width) solid var(--brand); outline-offset: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important;
+  }
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  html, body { overflow-x: hidden; }
+  body {
+    @apply antialiased;
+    font-family: var(--font-sans);
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-size: var(--fs-base);
+    line-height: var(--lh-normal);
+    font-variant-numeric: tabular-nums;
+    transition: background var(--dur-normal) var(--ease-standard), color var(--dur-normal);
+  }
+  ::selection { background: var(--brand-subtle); color: var(--brand-text); }
+  /* Form controls default to a content-based min-width in a flex/grid
+     row (e.g. two <select> filters side by side), which can force the
+     row wider than its container regardless of flex-shrink. Letting
+     them shrink to 0 is what actually makes `flex-1`/`gap`-based filter
+     rows wrap or compress instead of overflowing. */
+  select, input, textarea { min-width: 0; }
+}
+
+/* ============================================================================
+   Shared helpers (not DS parts). Phase 11 removed the pre-redesign compat
+   block (old .btn/.card/.input/.modal/.health-tag/… and the `a { color:
+   inherit }` reset); every screen is on the kit now.
+   ========================================================================== */
+@layer components {
+  /* Thin scrollbars that show while scrolling or hovered (kit Popout and
+     Tooltip, the shell's work area and sidebar, the Vault panes). */
+  .scroll-area { scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color var(--dur-normal); }
+  .scroll-area.is-scrolling, .scroll-area:hover { scrollbar-color: var(--border-strong) transparent; }
+  .scroll-area::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroll-area::-webkit-scrollbar-track { background: transparent; }
+  .scroll-area::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
+
+  /* ---------- legal prose: /legal/*, Documentation, policy gate, Content preview.
+     V2 type scale: the title stops at --fs-4xl (30 px). ---------- */
+  .legal-prose { font-size: var(--fs-md); line-height: var(--lh-normal); color: var(--text-secondary); max-width: 72ch; }
+  .legal-prose h1 { font-size: var(--fs-4xl); font-weight: var(--fw-extrabold); line-height: var(--lh-tight); letter-spacing: var(--ls-title); color: var(--text-primary); }
+  .legal-prose h2 { font-size: var(--fs-2xl); font-weight: var(--fw-bold); color: var(--text-primary); margin: var(--space-10) 0 var(--space-3); }
+  .legal-prose h3 { font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text-primary); margin: var(--space-6) 0 var(--space-2); }
+  .legal-prose section { scroll-margin-top: 72px; }
+  .legal-prose p { margin: 0 0 var(--space-3); }
+  .legal-prose ul { list-style: disc; padding-left: 1.25rem; margin: 0 0 var(--space-3); }
+  .legal-prose li + li { margin-top: 6px; }
+  .legal-prose strong { color: var(--text-primary); font-weight: var(--fw-semibold); }
+  .legal-prose a { color: var(--brand-text); text-decoration: underline; text-underline-offset: 2px; }
+  .legal-prose code { font-family: var(--font-tech); font-size: .9em; background: var(--bg-muted); color: var(--text-primary); padding: 1px 5px; border-radius: var(--radius-xs); overflow-wrap: anywhere; }
+  .legal-prose .legal-meta { font-size: var(--fs-sm); color: var(--text-tertiary); margin-top: var(--space-2); }
+  .legal-prose .legal-summary { font-size: var(--fs-lg); color: var(--text-primary); margin-top: var(--space-4); }
+  .legal-prose .legal-note { font-size: var(--fs-sm); color: var(--brand-text); background: var(--brand-subtle); border: 1px solid var(--brand-border); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); }
+  .legal-draft {
+    display: flex; gap: var(--space-3); margin: var(--space-4) 0; padding: var(--space-3) var(--space-4);
+    font-size: var(--fs-sm); color: var(--warning-text); background: var(--warning-subtle);
+    border: 1px solid var(--warning-border); border-radius: var(--radius-sm);
+  }
+  .legal-draft strong { color: inherit; }
+  .legal-tbd { font-weight: var(--fw-semibold); color: var(--warning-text); background: var(--warning-subtle); padding: 0 4px; border-radius: 4px; }
+  .legal-table-wrap { overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
+  .legal-table-wrap table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  .legal-table-wrap th { text-align: left; font-weight: var(--fw-semibold); color: var(--text-primary); background: var(--bg-subtle); }
+  .legal-table-wrap th, .legal-table-wrap td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  .legal-table-wrap tr:last-child td { border-bottom: 0; }
+  /* Markdown bodies rendered by ContentMarkdown (Phase 4b) */
+  .legal-prose h2[id], .legal-prose h3[id] { scroll-margin-top: 72px; }
+  .legal-prose ol { list-style: decimal; padding-left: 1.25rem; margin: 0 0 var(--space-3); }
+  .legal-prose hr { border: 0; border-top: 1px solid var(--border-subtle); margin: var(--space-6) 0; }
+  .legal-prose .legal-body > p:first-child { font-size: var(--fs-lg); color: var(--text-primary); margin-top: var(--space-4); }
+  .legal-prose blockquote { font-size: var(--fs-sm); color: var(--brand-text); background: var(--brand-subtle); border: 1px solid var(--brand-border); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); margin: 0 0 var(--space-3); }
+  .legal-prose blockquote p:last-child { margin-bottom: 0; }
+  /* Fenced code blocks (Phase 4d REST API docs) */
+  .legal-prose pre { font-family: var(--font-tech); font-size: var(--fs-xs); line-height: 1.6; background: var(--bg-subtle); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-4); overflow-x: auto; }
+  .legal-prose pre code { background: transparent; padding: 0; border-radius: 0; font-size: inherit; overflow-wrap: normal; white-space: pre; }
+  .legal-prose .legal-table-wrap { margin: 0 0 var(--space-4); }
+  .legal-diff { font-family: var(--font-tech); font-size: var(--fs-xs); line-height: 1.5; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-subtle); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .legal-diff .d-line { padding: 0 var(--space-2); }
+  .legal-diff .d-add { background: var(--success-subtle); color: var(--success-text); }
+  .legal-diff .d-del { background: var(--error-subtle); color: var(--error-text); text-decoration: line-through; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+  .legal-diff .d-skip { color: var(--text-tertiary); font-style: italic; }
+}
+
+/* ============================================================================
+   The V2 shell, OrkaVault extras (Phase 7). orka-v2.css styles the DS shell
+   markup (.app/.topnav/.sidenav/.workarea…); these are only the parts the DS
+   doesn't draw. Not compat: these stay after Phase 11.
+   ========================================================================== */
+@layer components {
+  /* The work area scrolls inside its own region; content fades over the
+     last 14 px top and bottom (SHELL §1), so the padding clears the fade. */
+  .ov-work-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    padding: var(--space-4) var(--space-3) var(--space-6);
+    -webkit-mask-image: var(--fade-y); mask-image: var(--fade-y);
+  }
+  /* A pane page (the Vault) fills the work area itself: no page padding, no
+     fade, no outer scroll. Its panes scroll on their own and sit right
+     under the top row, the shell's 12 px gap apart. */
+  .ov-work-scroll:has(> .ov-pane-page) {
+    padding: 0; overflow: visible; -webkit-mask-image: none; mask-image: none;
+  }
+
+  /* Role preview notice ("View as" from the role segment): a floating card. */
+  .preview-banner {
+    display: flex; align-items: center; justify-content: center; gap: var(--space-3); flex-wrap: wrap; flex: none;
+    margin: 0 0 var(--space-1); padding: 8px 16px; text-align: center;
+    font-size: var(--fs-sm); font-weight: var(--fw-medium);
+    background: var(--warning-subtle); color: var(--warning-text);
+    border: 1px solid var(--warning-border); border-radius: var(--radius-pill); box-shadow: var(--shadow-float);
+  }
+  .preview-banner button { font-weight: var(--fw-semibold); text-decoration: underline; color: inherit; white-space: nowrap; }
+
+  /* Sidebar: nested items (Documentation → Policies; Phase 4d) */
+  .ov-nav-parent { position: relative; }
+  .ov-nav-parent > .nav-item { padding-right: 38px; }
+  .ov-nav-toggle {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: var(--text-tertiary);
+  }
+  .ov-nav-toggle:hover { background: var(--nav-hover-bg); color: var(--text-primary); }
+  .ov-nav-toggle .ok-ico { transition: transform var(--dur-fast) var(--ease-standard); }
+  .ov-nav-toggle[aria-expanded="true"] .ok-ico { transform: rotate(90deg); }
+  .ov-nav-children { margin: 2px 0 4px 21px; padding-left: 8px; border-left: 1px solid var(--hairline); }
+  .nav-item.ov-nav-child { height: 32px; font-size: var(--fs-xs); }
+  .app.nav-collapsed .ov-nav-children, .app.nav-collapsed .ov-nav-toggle { display: none; }
+  .app.nav-collapsed .ov-nav-parent > .nav-item { padding-right: 10px; }
+  /* A disabled item ("Coming soon") */
+  .nav-item.ov-nav-disabled, .nav-item.ov-nav-disabled:hover { cursor: default; color: var(--text-tertiary); background: transparent; }
+  .nav-item.ov-nav-disabled .nav-ico { color: var(--text-tertiary); }
+  .ov-soon {
+    margin-left: auto; padding: 1px 7px; border-radius: var(--radius-pill);
+    background: var(--count-bg); color: var(--count-ink); font-size: 11px; font-weight: var(--fw-semibold);
+  }
+  .app.nav-collapsed .ov-soon { display: none; }
+  /* Legal links above the About bar (hidden on the rail: see the unlayered
+     rule after this block, which has to beat LegalLinks' Tailwind `flex`). */
+  .sidenav-legal { padding: 2px 10px 2px; }
+  /* Rail brand row: orka-v2.css's `.app.nav-collapsed .sidenav .brand-mark
+     { padding: 0 }` outranks its own later rail padding, so the orca sat on
+     the sidebar's top edge. Same selector here, later, restores it. */
+  .app.nav-collapsed .sidenav .brand-mark { padding: 12px 0 8px; }
+  /* The sidebar's own scroll region must take the free height */
+  .sidenav-scroll { padding-bottom: var(--space-2); }
+
+  /* Top row: the profile menu's name/email head, the avatar in the oval */
+  .ov-menu-who { padding: 8px 10px 6px; min-width: 0; max-width: 280px; }
+  .ov-menu-who .nm { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ov-menu-who .em { font-size: var(--fs-xs); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .profile-oval .ov-oval-av { width: 30px; height: 30px; }
+  .profile-oval img.ok-mark { border-radius: 50%; }
+
+  /* Alerts list under the bell */
+  .ov-alerts-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 4px 4px 6px 8px; }
+  .ov-alerts-list { max-height: min(420px, calc(100dvh - 140px)); overflow-y: auto; }
+  .ok-alerts .ok-alert { align-items: start; }
+  .ok-alerts .ok-alert .seen { margin-top: 6px; }
+  .ov-alert-body {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    margin: 2px 0; font-size: var(--fs-xs); color: var(--text-secondary); white-space: normal;
+  }
+  .ok-alerts .ok-alert .w { display: block; }
+  .ok-alerts { max-width: calc(100vw - 24px); }
+
+  /* Phones (≤ 700 px, the DS breakpoint): the open sidebar overlays the page */
+  .ov-phone-scrim { position: fixed; inset: 0; z-index: calc(var(--z-overlay) - 1); background: var(--bg-overlay); }
+}
+
+/* ============================================================================
+   Vault three-pane workspace (Phase 8). orka-v2.css draws the panes
+   (.workspace/.pane/.pane-head/.pane-ctl/.pane-rail/.pane-tabs), the catalog
+   rows, the dashboard cards and the filter panel (.m-filters); these are
+   the OrkaVault bits it doesn't. Not compat: these stay after Phase 11.
+   ========================================================================== */
+@layer components {
+  /* The shell already puts the work area 12 px under the top row, so the
+     DS's own workspace padding would double the gap. */
+  .ov-pane-page > .workspace { padding: 0; }
+  .ov-pane-page > .pane-tabs { margin: 0 0 var(--pane-gap); flex: none; }
+  /* ≤ 1060 px: the Dashboard slide-over, opened from the Workspace head.
+     (The DS keys it off `.workarea.dash-open`; our toggle lives on the
+     workspace, which is inside the shell's work area.) */
+  @container work (max-width: 1060px) {
+    .workspace.dash-open .pane[data-pane="dash"] { transform: none; }
+    /* As a slide-over it has no size, only Collapse (= close). */
+    .pane[data-pane="dash"] .pane-seg-b { display: none; }
+  }
+  .pane-head .ph-title { min-width: 0; }
+
+  /* Catalog */
+  .ov-filter-group { display: flex; flex-direction: column; gap: 6px; }
+  .ov-filter-group + .ov-filter-group { margin-top: var(--space-3); }
+  .ov-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-3); }
+  .ov-bulkbar {
+    display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); padding: 6px 8px 6px 12px;
+    background: var(--bg-chrome); border: 1px solid var(--hairline); border-radius: 12px;
+  }
+  .ov-pick { min-height: 0; }
+  .ov-badged { position: relative; }
+  .ok-tile.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand), var(--shadow-card); }
+  .ov-tile-meta { font-size: var(--fs-xs); color: var(--text-secondary); }
+
+  /* Workspace */
+  .ov-center { margin: var(--space-10) auto; display: flex; justify-content: center; }
+  .ov-sub { font-size: var(--fs-xs); color: var(--text-secondary); font-weight: var(--fw-regular); }
+  .ov-notes { font-size: var(--fs-sm); color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ov-copyline {
+    display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0;
+    margin: -4px -6px; padding: 4px 6px; border-radius: 8px; font-weight: var(--fw-medium);
+  }
+  .ov-copyline:hover { background: var(--bg-subtle); }
+  .ov-secret-line { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; min-height: 36px; }
+  .ov-secret-line > .ok-kicker { width: 110px; flex: none; }
+  .ov-cf { display: flex; flex-direction: column; gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+  .ov-cf-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: 4px 0; }
+  .ov-cf-label {
+    width: 110px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 6px;
+    font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-secondary);
+  }
+  .ov-cf-value { flex: 1; min-width: 0; padding-top: 4px; font: var(--fw-regular) var(--fs-sm)/1.5 var(--font-tech); }
+  .ov-cf-value .tracking-widest { letter-spacing: .2em; }
+  .ov-cf-timer { flex: none; padding-top: 6px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-secondary); }
+  .ov-grant { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+
+  /* Revealed secrets (RevealPassword / RevealOtp): restyle only, R14 */
+  .ov-secret {
+    display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0;
+    padding: 5px 6px 5px 10px; border-radius: 12px;
+    background: var(--warning-subtle); border: 1px solid var(--warning-border); color: var(--text-primary);
+  }
+  .ov-secret.ov-secret-block { display: flex; flex-direction: column; align-items: stretch; width: 100%; padding: 8px 10px; }
+  .ov-secret.sso { background: var(--brand-subtle); border-color: var(--brand-border); }
+  .ov-secret-row { display: flex; align-items: center; gap: var(--space-2); }
+  .ov-secret-ic { color: var(--warning-text); }
+  .ov-secret-lbl, .ov-secret-msg { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--warning-text); }
+  .ov-secret.sso .ov-secret-msg { color: var(--brand-text); }
+  .ov-secret-val {
+    display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere;
+    margin: -2px -4px; padding: 2px 4px; border-radius: 6px; font: var(--fw-medium) var(--fs-sm)/1.4 var(--font-tech);
+  }
+  .ov-secret-val.otp { letter-spacing: .15em; }
+  .ov-secret-val:hover, .ov-secret-copy:hover { background: color-mix(in srgb, var(--warning-text) 12%, transparent); }
+  .ov-secret-copy { padding: 4px; border-radius: 6px; color: var(--warning-text); }
+  .ov-secret-note {
+    font: var(--fw-regular) var(--fs-sm)/1.5 var(--font-tech); color: var(--text-primary);
+    white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; margin-top: 6px;
+  }
+  .ov-secret-rot { font-size: var(--fs-xs); color: var(--warning-text); }
+  .ov-secret-timer {
+    flex: none; min-width: 36px; height: 26px; padding: 0 6px; border-radius: 13px; display: grid; place-items: center;
+    background: var(--bg-chrome); border: 1px solid var(--warning-border); color: var(--warning-text);
+    font-size: var(--fs-xs); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums;
+  }
+  .ov-secret.sso .ov-secret-timer { border-color: var(--brand-border); color: var(--brand-text); }
+  .ov-secret-done {
+    flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--success-subtle); border: 1px solid var(--success-border); color: var(--success-text);
+  }
+  .ov-secret-done:hover { background: color-mix(in srgb, var(--success-text) 18%, var(--success-subtle)); }
+  .ov-secret-idle { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .ov-dots { color: var(--text-tertiary); letter-spacing: .2em; user-select: none; }
+  .ov-copied { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--success-text); }
+  .ov-ok-ic { color: var(--success-text); }
+  .ov-inline-error { font-size: var(--fs-xs); color: var(--error-text); }
+
+  /* Activity (access history) */
+  .ov-history { display: flex; flex-direction: column; }
+  .ov-history li { display: flex; align-items: center; gap: var(--space-3); padding: 10px 0; border-bottom: 1px solid var(--hairline); font-size: var(--fs-sm); }
+  .ov-history li:last-child { border-bottom: 0; }
+  .ov-history .who { font-weight: var(--fw-semibold); margin-right: 8px; }
+  .ov-history .when { text-align: right; font-size: var(--fs-xs); color: var(--text-secondary); flex: none; }
+  .ov-mono { font-family: var(--font-tech); }
+
+  /* Dashboard */
+  .ov-mini { width: 100%; text-align: left; border-radius: 8px; }
+  .ov-mini:not(:disabled):hover { background: var(--bg-subtle); }
+  .ov-mini:disabled { cursor: default; }
+  .ov-mini-txt { display: flex; flex-direction: column; min-width: 0; }
+  .ok-dashcard .ok-empty { padding: var(--space-4) var(--space-2); }
+
+  /* Pop-outs: tinted notes, read-only rows, file inputs, the admin QR */
+  .ov-note {
+    display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; font-size: var(--fs-sm);
+    background: color-mix(in srgb, var(--tone) 10%, var(--bg-chrome)); border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent);
+  }
+  .ov-note-h { display: flex; align-items: center; gap: 6px; font-weight: var(--fw-semibold); color: var(--tone); }
+  .ov-note .ok-btn { align-self: flex-start; }
+  .ov-note-list { list-style: disc; padding-left: 18px; }
+  .ov-readonly { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+  .ov-muted-note { font-size: var(--fs-xs); color: var(--text-secondary); }
+  .ov-file { font-size: var(--fs-sm); color: var(--text-secondary); max-width: 100%; }
+  .ov-qr-wrap { display: flex; justify-content: center; padding: var(--space-2) 0 var(--space-3); }
+  /* A QR needs a light quiet zone to scan, in dark mode too: the white primitive. */
+  .ov-qr-img { width: 192px; height: 192px; background: var(--orka-neutral-0); border-radius: 8px; padding: 6px; }
+  .ok-popout.ov-qr-pop { max-width: 380px; }
+}
+
+/* ============================================================================
+   Home (Phase 9). orka-v2.css draws the page head, the next-step card, the
+   cards, tiles, stat tiles, leaderboard rows and the loop card; these are
+   only the spacing and the bits it doesn't. Not compat.
+   ========================================================================== */
+@layer components {
+  /* The shell's .ov-work-scroll already scrolls and pads the page, so the
+     DS .page is just the frame here: no clipping (card shadows), no flex. */
+  .page.ov-home { display: block; overflow: visible; }
+  .ov-home .ok-pagehead { margin-bottom: var(--space-4); }
+  .ov-home-sec { margin-top: var(--space-5); }
+  .ov-home-sec > .ok-head { margin-bottom: var(--space-3); }
+  .ov-home-grid { align-items: start; }
+  .ov-home-hero { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+  .ov-home-hero > .ok-stats { flex: 1 1 360px; min-width: 0; }
+  .ov-home-kick { margin: var(--space-3) 0 var(--space-1); }
+  .ov-home-kick:first-child { margin-top: 0; }
+  .ov-home-sub { margin-top: var(--space-4); }
+  .ov-home-note { margin-top: var(--space-3); }
+  .ov-home .ok-card > .ok-head { margin-bottom: var(--space-2); }
+  @container work (max-width: 860px) {
+    .ov-home .ok-grid2 { grid-template-columns: minmax(0, 1fr); }
+  }
+}
+/* ============================================================================
+   Manage pages (Phase 10): SHELL §5 page apps without the page header
+   (brief rule 8: the path pill names the page). The one filter bar sits
+   right-aligned at the top, then every block is its own floating card.
+   orka-v2.css draws the cards, tables, chips and filter bar. Not compat.
+   ========================================================================== */
+@layer components {
+  .page.ov-mpage { display: block; overflow: visible; }
+  .ov-mpage > .page-inner { display: flex; flex-direction: column; gap: var(--space-4); }
+  .ov-mpage .ok-card > .ok-head { margin-bottom: var(--space-3); }
+  .ov-mpage .ok-card > .ok-head .tools { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .ov-mpage .ok-grid2 { align-items: start; }
+  .ov-mpage-error {
+    display: flex; align-items: center; gap: var(--space-2); padding: 10px 12px; border-radius: 12px; font-size: var(--fs-sm);
+    background: var(--error-subtle); border: 1px solid var(--error-border); color: var(--error-text);
+  }
+  .ov-mpage-error > span { flex: 1; min-width: 0; }
+  .ov-cell-main { font-weight: var(--fw-semibold); }
+  .ov-cell-sub { display: block; font-size: var(--fs-xs); color: var(--text-secondary); font-weight: var(--fw-regular); }
+  .ov-cell-wrap { white-space: normal; max-width: 340px; overflow-wrap: anywhere; }
+  .ov-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .ov-row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
+  .ov-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+  .ov-form-grid > .ov-span2 { grid-column: 1 / -1; }
+  .ov-form-stack { display: flex; flex-direction: column; gap: var(--space-3); }
+  .ov-form-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+  .ov-distbar { display: flex; height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: var(--border-subtle); }
+  .ov-distbar > span { height: 100%; }
+  .ov-distbar .good { background: var(--success-solid); }
+  .ov-distbar .warn { background: var(--warning-solid); }
+  .ov-distbar .bad { background: var(--error-solid); }
+  .ov-distkey { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--text-secondary); }
+  .ov-distkey b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .ov-chiprow { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ov-expand { padding: var(--space-3) 0 var(--space-2); }
+
+  /* Collections: expandable rows (no kit part covers a row that opens) */
+  .ov-coll > li { border-bottom: 1px solid var(--hairline); }
+  .ov-coll > li:last-child { border-bottom: 0; }
+  .ov-coll-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(0, 220px) auto;
+    align-items: center; gap: var(--space-3); padding: 6px 0; font-size: var(--fs-sm);
+  }
+  .ov-coll-toggle { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 6px; border-radius: 8px; text-align: left; }
+  .ov-coll-toggle:hover { background: var(--bg-subtle); }
+  /* Health: stat tiles left, the headline dial top right */
+  .ov-health-top { display: flex; align-items: stretch; gap: var(--space-4); flex-wrap: wrap; }
+  .ov-health-top > .ok-stats { flex: 1 1 360px; min-width: 0; }
+  .ov-health-dial { display: grid; place-items: center; flex: none; }
+
+  /* Manage console charts (Chart.js draws; colours come from the tokens) */
+  .ov-chart-bar { position: relative; height: 220px; }
+  .ov-chart-arc { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+  .ov-chart-ring { position: relative; width: 140px; height: 140px; flex: none; }
+  .ov-legend { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; }
+  .ov-legend-row { display: flex; align-items: center; gap: var(--space-2); padding: 6px 0; font-size: var(--fs-sm); border-bottom: 1px solid var(--hairline); }
+  .ov-legend-row:last-child { border-bottom: 0; }
+  .ov-legend-row .sw { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .ov-legend-row .v { font-weight: var(--fw-semibold); }
+
+  /* Integrations: the show-once key step has no X (only Done closes it) */
+  .ok-popout.ov-nox > header > .iconbtn { display: none; }
+  .ov-otp-input { letter-spacing: .2em; max-width: 11rem; }
+
+  /* Settings → Content (ContentAdmin): editor + live preview side by side */
+  .ov-note-row { display: flex; align-items: flex-start; gap: 6px; }
+  .ov-note-row > svg { flex: none; margin-top: 2px; color: var(--tone); }
+  .ov-wrap { flex-wrap: wrap; }
+  .ov-content-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
+  .ov-draft-flag { color: var(--warning-text); font-weight: var(--fw-semibold); }
+  .ov-ok-note { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--success-text); }
+  .ov-content-title { display: flex; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; }
+  .ov-content-title > .ok-field { flex: 1 1 260px; }
+  .ov-content-title > .ok-check { padding-bottom: 10px; }
+  .ov-content-edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+  .ov-md-input { font-size: var(--fs-xs); line-height: 1.6; }
+  .ov-preview { border: 1px solid var(--hairline); border-radius: 12px; padding: var(--space-3) var(--space-4); }
+  .ov-preview-inline { background: var(--bg-subtle); font-size: var(--fs-sm); color: var(--text-secondary); }
+  .ov-preview-inline strong { font-weight: var(--fw-semibold); color: var(--text-primary); }
+  .legal-prose.ov-preview-page { max-width: none; font-size: var(--fs-sm); max-height: 640px; overflow: auto; }
+  .legal-prose.ov-preview-page h1 { font-size: var(--fs-2xl); }
+  .ov-content-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+  .ok-btn.ov-danger-text { color: var(--error-text); }
+  .ov-content-history { margin-top: var(--space-3); }
+  .ov-content-history > .ok-head { margin-bottom: var(--space-2); }
+  @container work (max-width: 900px) {
+    .ov-content-edit { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .ov-dept-add { align-items: flex-start; padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+
+  /* Workspace activity */
+  .ov-tabpanel { gap: var(--space-4); }
+  .ov-coll-row.ov-wa-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ov-wa-detail { padding: 2px 0 var(--space-3) 30px; }
+  .ov-wa-item { align-items: flex-start; border-top: 1px solid var(--hairline); padding: 8px 0; }
+  .ov-wa-item:first-child { border-top: 0; }
+
+  .ov-coll-n { text-align: right; }
+  .ov-chev { flex: none; color: var(--text-tertiary); transition: transform var(--dur-fast); }
+  .ov-coll-toggle[aria-expanded="true"] .ov-chev { transform: rotate(90deg); }
+  .ov-coll-head { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-secondary); padding: 0 0 6px; border-bottom: 1px solid var(--hairline); }
+  .ov-coll-head > span:first-child { padding-left: 6px; }
+  .ov-coll-accs { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-2); padding: 2px 0 var(--space-3) 30px; }
+  .ov-accbtn {
+    display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 8px 10px; text-align: left;
+    border-radius: 12px; border: 1px solid var(--hairline); background: var(--bg-surface);
+  }
+  .ov-accbtn:hover { border-color: var(--brand-border); background: var(--bg-subtle); }
+  .ov-coll-empty { padding: 2px 0 var(--space-3) 36px; }
+  @container work (max-width: 760px) {
+    .ov-form-grid { grid-template-columns: minmax(0, 1fr); }
+    .ov-coll-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .ov-coll-row > .ov-coll-n, .ov-coll-row > .ov-coll-mgr { display: none; }
+    .ov-coll-accs { padding-left: 0; }
+  }
+}
+
+/* Unlayered on purpose: LegalLinks sets Tailwind's `flex` utility, which
+   beats anything in the components layer. */
+.app.nav-collapsed .sidenav-legal { display: none; }
+
+/* Pages that must stay readable with the consent bar open (ConsentBanner
+   sets --consent-banner-h while it's visible). Unlayered so it wins over
+   Tailwind's py-* utilities on the same element. */
+.consent-safe { padding-bottom: calc(var(--consent-banner-h, 0px) + 3rem); }
+
+/* ─── Screenshot / Screen-capture protection ─────────────────────────── */
+@media print {
+  .vault-protected {
+    visibility: hidden !important;
+  }
+  .vault-protected::after {
+    visibility: visible;
+    content: "[REDACTED — Print blocked]";
+    display: block;
+    color: var(--error-text);
+    font-weight: 700;
+  }
+
+  /* Legal pages: print the document only, in black on white. */
+  .no-print { display: none !important; }
+  .legal-page, .legal-page .legal-prose, .legal-page .legal-prose * { color: #000 !important; background: transparent !important; }
+  .legal-page main { display: block !important; padding: 0 !important; max-width: none !important; }
+  .legal-page .legal-prose { max-width: none; box-shadow: none !important; border: 0 !important; padding: 0 !important; }
+  .legal-page.ov-canvas::before { display: none; }
+  .legal-page .legal-draft, .legal-page .legal-note, .legal-page .legal-prose blockquote, .legal-page .legal-table-wrap { border-color: #999 !important; }
+  .legal-page .legal-prose a { text-decoration: none; }
+  .legal-page .legal-prose h2, .legal-page .legal-prose h3 { break-after: avoid; }
+  .legal-page .legal-table-wrap tr { break-inside: avoid; }
+}
+
+.vault-protected {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* ============================================================================
+   RESPONSIVE
+   The Vault panes' breakpoints (Dashboard slide-over ≤ 1060, tabs ≤ 660
+   of work area) are orka-v2.css's container queries (Phase 8); the shell's
+   own (path pill ≤1000, rail ≤700) are orka-v2.css's too.
+   ========================================================================== */
+/* Phones: the open sidebar floats over the page with the scrim under it.
+   orka-v2.css already makes it the 72 px rail and gives it its shadow. */
+@media (max-width: 700px) {
+  .app:not(.nav-collapsed) .sidenav { z-index: var(--z-overlay); }
+  .ov-work-scroll:not(:has(> .ov-pane-page)) { padding: var(--space-3) var(--space-2) var(--space-6); }
+  .ov-work-scroll:has(> .ov-pane-page) { padding: var(--space-2); }
+}
+
+/* ============================================================================
+   Outer pages (Phase 11): Requests, Profile, Documentation, the sign-in
+   pages, /legal/*, the policy gate and the consent bar. Not compat.
+   ========================================================================== */
+@layer components {
+  /* ---------- small shared bits ---------- */
+  .ov-narrow { max-width: 880px; margin-inline: auto; width: 100%; }
+  .ov-narrow-form { max-width: 380px; }
+  .ov-start { justify-content: flex-start; }
+  .ov-inline { display: inline; }
+  .ov-nowrap { white-space: nowrap; }
+  .ov-subsec { padding-top: var(--space-4); margin-top: var(--space-2); border-top: 1px solid var(--hairline); }
+  .ov-subsec > .ok-head { margin-bottom: var(--space-2); }
+  .ov-code { font-family: var(--font-tech); font-size: .92em; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--bg-muted); color: var(--text-primary); }
+  .ov-inline-link { color: var(--brand-text); }
+  .ov-inline-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .ov-legal-link { color: inherit; }
+  .ov-legal-link:hover { color: var(--brand-text); text-decoration: underline; text-underline-offset: 2px; }
+  .ov-grow-left { margin-right: auto; }
+
+  /* ---------- Profile ---------- */
+  .ov-me { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+  .ov-me-photo { position: relative; flex: none; }
+  .ov-me-img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; border: 1px solid var(--hairline); }
+  .ov-me-photo .ok-av.xl { width: 72px; height: 72px; font-size: var(--fs-xl); }
+  .iconbtn.ov-me-cam { position: absolute; right: -6px; bottom: -6px; background: var(--bg-chrome); border: 1px solid var(--hairline); box-shadow: var(--shadow-xs); }
+  .ov-me-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ov-me-txt .ov-tags { margin-top: 6px; }
+  .ov-mfa-setup { display: flex; gap: var(--space-5); align-items: flex-start; flex-wrap: wrap; }
+  .ov-mfa-qr { flex: none; }
+  .ov-mfa-setup > .ov-form-stack { flex: 1 1 240px; min-width: 0; gap: var(--space-2); }
+  .ov-mfa-secret {
+    display: block; padding: 8px 10px; border-radius: var(--radius-sm); user-select: all; overflow-wrap: anywhere;
+    font: var(--fw-semibold) var(--fs-sm)/1.4 var(--font-tech); letter-spacing: .08em; color: var(--brand-text);
+    background: var(--bg-subtle); border: 1px solid var(--hairline);
+  }
+  .ov-otp-wide { max-width: none; text-align: center; font-family: var(--font-tech); font-size: var(--fs-lg); }
+  .ov-linkcode {
+    display: inline-flex; align-items: baseline; gap: var(--space-3); align-self: flex-start; padding: 8px 14px;
+    border-radius: 12px; background: var(--brand-subtle); border: 1px solid var(--brand-border);
+  }
+  .ov-linkcode-v { font: var(--fw-bold) var(--fs-lg)/1 var(--font-tech); letter-spacing: .15em; color: var(--brand-text); }
+
+  /* ---------- Documentation: article card + quiet "On this page" card ---------- */
+  .ov-doc-tools { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+  .ov-doc-grid { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: var(--space-4); align-items: start; }
+  .legal-prose.ov-doc-article { max-width: none; padding: var(--space-6) var(--space-8); }
+  .ov-doc-toc {
+    position: sticky; top: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+    background: var(--bg-subtle); border: 1px solid var(--hairline);
+  }
+  .ov-doc-toc .ok-kicker { margin-bottom: var(--space-2); }
+  .ov-doc-toc ol { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+  .ov-doc-toc a { display: block; padding: 3px 0; color: var(--text-secondary); }
+  .ov-doc-toc a:hover, .ov-doc-toc a[aria-current] { color: var(--brand-text); }
+  @container work (max-width: 900px) {
+    .ov-doc-grid { grid-template-columns: minmax(0, 1fr); }
+    .ov-doc-grid > .ov-doc-toc { position: static; order: -1; }
+    .legal-prose.ov-doc-article { padding: var(--space-5); }
+  }
+  .ok-tile.ov-tile-off { opacity: .6; cursor: default; }
+  .ov-catalog-filters { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-3); }
+  .ov-catalog-filters > .ok-searchbox { flex: 1 1 260px; }
+  .ov-catalog-filters > .ok-field { flex: 0 1 220px; }
+  .ov-meta-list { display: flex; flex-direction: column; gap: 4px; }
+  .ov-baseurl { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+  .ov-baseurl-v {
+    flex: 1 1 280px; min-width: 0; padding: 6px 10px; border-radius: var(--radius-sm); overflow-wrap: anywhere;
+    font: var(--fw-regular) var(--fs-sm)/1.4 var(--font-tech); background: var(--bg-subtle); color: var(--text-primary);
+  }
+
+  /* ---------- Pages outside the shell: the DS grid canvas ---------- */
+  .ov-canvas {
+    position: relative; isolation: isolate; min-height: 100vh; min-height: 100dvh;
+    background-color: var(--bg-canvas); background-image: var(--atmos-wash); color: var(--text-primary);
+  }
+  .ov-canvas::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background-image: linear-gradient(to right, var(--grid-x) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-y) 1px, transparent 1px);
+    background-size: var(--grid-size) var(--grid-size); background-position: 28px 12px;
+    -webkit-mask-image: var(--atmos-mask); mask-image: var(--atmos-mask);
+  }
+
+  /* Sign in / register / policy gate: one centered raised card */
+  .ov-auth {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4);
+    padding-top: var(--space-10); padding-inline: var(--space-4);
+  }
+  .ov-auth-card {
+    width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: var(--space-4);
+    padding: var(--space-6); border-radius: var(--radius-lg);
+    background: var(--bg-surface-raised); border: 1px solid var(--hairline); box-shadow: var(--shadow-float);
+  }
+  .ov-auth-card.wide { max-width: 720px; }
+  .ov-auth-head { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
+  .ov-auth-head.row { flex-direction: row; text-align: left; }
+  .ov-auth-lead { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-secondary); }
+  .ov-auth-lead > svg { color: var(--brand); flex: none; }
+  .ok-btn.ov-auth-main { width: 100%; }
+  .ok-btn.ov-auth-alt { align-self: center; }
+  .ov-auth-or { display: flex; align-items: center; gap: var(--space-3); font-size: var(--fs-xs); color: var(--text-tertiary); }
+  .ov-auth-or::before, .ov-auth-or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+  .ov-auth-google { display: flex; justify-content: center; min-height: 44px; }
+  .ov-google-gate { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; max-width: 300px; }
+  .ov-auth-switch { text-align: center; font-size: var(--fs-sm); color: var(--text-secondary); }
+  .ov-auth-switch a { font-weight: var(--fw-semibold); }
+  .legal-links.ov-auth-legal { justify-content: center; }
+  .ok-check.ov-terms-check { align-items: flex-start; }
+  .ok-check.ov-terms-check > span { font-size: var(--fs-sm); color: var(--text-secondary); }
+  /* A password field with the show/hide button inside the input */
+  .ov-pw { position: relative; }
+  .ov-pw .ov-pw-input { padding-right: 40px; }
+  .ov-pw .ok-inwrap > .ok-ico { display: none; }
+  .iconbtn.ov-pw-toggle { position: absolute; right: 5px; bottom: 5px; }
+  .ov-pw:not(:has(label)) > .iconbtn.ov-pw-toggle { top: 50%; bottom: auto; transform: translateY(-50%); }
+  .ov-usebanner {
+    display: flex; gap: var(--space-3); padding: 10px 12px; border-radius: 12px;
+    font-size: var(--fs-xs); line-height: var(--lh-normal); color: var(--text-secondary);
+    background: var(--bg-subtle); border: 1px solid var(--hairline);
+  }
+  .ov-usebanner > svg { flex: none; margin-top: 1px; color: var(--text-primary); }
+  .ov-usebanner strong { font-weight: var(--fw-semibold); color: var(--text-primary); }
+
+  /* Policy gate (SystemUseNotice) */
+  .ov-gate-intro { font-size: var(--fs-sm); color: var(--text-secondary); }
+  .ov-gate-intro strong { color: var(--text-primary); }
+  .ov-gate-policy {
+    display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4);
+    border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--hairline);
+  }
+  .ov-gate-change { font-size: var(--fs-sm); color: var(--text-secondary); }
+  .ov-gate-change strong { color: var(--text-primary); font-weight: var(--fw-semibold); }
+  .legal-prose.ov-gate-prose { max-width: none; font-size: var(--fs-sm); }
+  .ov-gate-read { font-size: var(--fs-sm); }
+  .ov-gate-foot { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+
+  /* Consent bar: a floating raised card at the bottom, non-modal */
+  .ov-consent { position: fixed; inset-inline: 0; bottom: 0; z-index: 1650; padding: 0 var(--space-3) var(--space-3); pointer-events: none; }
+  .ov-consent:focus { outline: none; }
+  .ov-consent-in {
+    pointer-events: auto; max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3);
+    padding: var(--space-4); border-radius: var(--radius-lg);
+    background: var(--bg-surface-raised); border: 1px solid var(--hairline); box-shadow: var(--shadow-float);
+  }
+  .ov-consent-text { font-size: var(--fs-sm); color: var(--text-secondary); line-height: var(--lh-normal); }
+  .ov-consent-text strong { font-weight: var(--fw-semibold); color: var(--text-primary); }
+  .ov-consent-cats { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: 12px; background: var(--bg-subtle); }
+  .ov-consent-cats .ok-check { align-items: flex-start; }
+  .ov-consent-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+
+  /* /legal/* frame: floating top row + article card + side card */
+  .ov-legal-top {
+    position: sticky; top: var(--space-3); z-index: 10; max-width: 1120px; margin: var(--space-3) auto 0;
+    display: flex; align-items: center; gap: var(--space-2); height: 52px; padding: 0 var(--space-2);
+    border-radius: var(--radius-lg); background: var(--bg-chrome); border: 1px solid var(--hairline); box-shadow: var(--shadow-float);
+  }
+  .ov-canvas > .ov-legal-top { width: calc(100% - 2 * var(--space-3)); }
+  .ov-legal-brand { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; font-weight: var(--fw-semibold); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ov-legal-tools { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); }
+  .ov-legal-main { max-width: 1120px; margin: 0 auto; padding: var(--space-4) var(--space-3) 0; }
+  .ov-legal-main.ov-doc-grid { display: grid; }
+  .ov-legal-main .ov-doc-toc { top: 76px; }
+  .ov-legal-foot { margin-top: var(--space-10); padding-top: var(--space-5); border-top: 1px solid var(--hairline); }
+  @media (max-width: 900px) {
+    .ov-legal-main.ov-doc-grid { grid-template-columns: minmax(0, 1fr); }
+    .ov-legal-main .ov-doc-toc { position: static; order: -1; }
+    .ov-legal-main .legal-prose.ov-doc-article { padding: var(--space-5); }
+  }
+  .legal-draft.legal-old { color: var(--brand-text); background: var(--brand-subtle); border-color: var(--brand-border); }
+  .legal-prose .ov-versions { list-style: none; padding: 0; margin: var(--space-6) 0 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .legal-prose .ov-versions li + li { margin-top: 0; }
+  .ov-versions > li { padding: var(--space-3); border-radius: 12px; border: 1px solid var(--hairline); }
+  .ov-versions-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .legal-prose a.ov-versions-v { font-weight: var(--fw-semibold); }
+  .legal-prose .ov-versions-note { margin: 6px 0 0; font-size: var(--fs-sm); }
+
+  /* MFA-setup shell (DashboardLayout before MFA is on) */
+  .ov-mfa-shell { display: flex; flex-direction: column; }
+  .ov-mfa-shell > .ov-legal-top { width: calc(100% - 2 * var(--space-3)); }
+  .ov-mfa-main { flex: 1; min-height: 0; padding: var(--space-4) var(--space-3) var(--space-8); }
+
+  /* Custom-fields editor (Vault add/edit) */
+  .ov-cfe { display: flex; flex-direction: column; gap: var(--space-2); }
+  .ov-cfe-row { display: flex; align-items: center; gap: var(--space-1); }
+  .ok-input.ov-cfe-label { flex: 0 0 34%; min-width: 0; }
+  .ov-cfe-value { flex: 1; min-width: 0; }
+  .ov-cfe-value > .ok-input { width: 100%; }
+}

@@ -86,6 +86,10 @@ export async function updateSecret(
  * Delete a secret completely.
  */
 export async function deleteSecret(secretRef: string): Promise<void> {
+  // "Sign in via Google Account" entries store this placeholder instead of a
+  // secret; there's nothing to delete (with GCP, passing it on made deleting
+  // an SSO entry fail).
+  if (secretRef === "SSO_ONLY") return;
   if (USE_GCP && smClient) {
     return deleteSecretGCP(secretRef);
   }

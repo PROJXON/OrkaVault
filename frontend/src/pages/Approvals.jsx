@@ -2,34 +2,42 @@ import React, { useState, useEffect } from "react";
 import api from "../lib/api";
 import { format, formatDistanceToNow } from "date-fns";
 import { refreshNavBadges } from "../lib/navBadges";
-import { Check, X as XIcon, Globe, MonitorSmartphone, MapPin } from "lucide-react";
+import { Btn, Confirm, Empty, ErrorState, Field, Head, IconBtn, Skeleton, Table, Tag, usePop } from "../components/kit";
+
+/*
+ * Approvals (Phase 10). Page app: one card, the pending queue, oldest first.
+ * Approve is the one filled action per row; it's a single click (a queue
+ * must clear fast and approving isn't destructive). Deny is irreversible
+ * (a denied request can't be reopened; the requester must ask again), so it
+ * goes through Confirm, which also collects the required reason. Errors
+ * from the API (clearance / scope) are shown verbatim.
+ */
 
 const formatRequestType = (type) => {
   const map = {
-    VIEW_90S: "Single View (90s)",
-    TEMP_24H: "Temporary (24h)",
+    VIEW_90S: "Single view (90 s)",
+    TEMP_24H: "Temporary (24 h)",
     ONGOING: "Indefinite",
   };
   return map[type] || type.replace(/_/g, " ");
 };
 
-// Absolute local time with a relative hint; full ISO timestamp on hover.
 function RequestedAt({ value }) {
-  if (!value) return <span>—</span>;
+  if (!value) return <span>–</span>;
   const d = new Date(value);
   return (
-    <span title={d.toISOString()}>
+    <span data-tip={d.toISOString()}>
       {format(d, "MMM d, yyyy h:mm a")}
-      <span className="block text-xs text-gray-400 dark:text-[var(--text-tertiary)]">
-        {formatDistanceToNow(d, { addSuffix: true })}
-      </span>
+      <span className="ov-cell-sub">{formatDistanceToNow(d, { addSuffix: true })}</span>
     </span>
   );
 }
 
 export default function Approvals() {
+  const pop = usePop();
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
   const [actionError, setActionError] = useState("");
 
@@ -38,11 +46,16 @@ export default function Approvals() {
   const [denyError, setDenyError] = useState("");
 
   const fetchRequests = async () => {
+    setLoadError(false);
     try {
       const { data } = await api.get("/requests");
-      setRequests(data.filter((r) => r.status === "PENDING"));
-    } catch (e) {
-      console.error("Failed to load requests");
+      setRequests(
+        data
+          .filter((r) => r.status === "PENDING")
+          .sort((a, b) => new Date(a.submittedAt) - new Date(b.submittedAt)),
+      );
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -52,10 +65,6 @@ export default function Approvals() {
     fetchRequests();
   }, []);
 
-  // ── Approve Flow ──
-  // One click, no confirmation step — a manager/admin approving is not a
-  // destructive action worth gating behind typed confirmation, and doing so
-  // was a real bottleneck when there's a queue of requests to clear.
   const handleApprove = async (req) => {
     setActionError("");
     setActionLoading(req.id);
@@ -63,20 +72,17 @@ export default function Approvals() {
       await api.patch(`/requests/${req.id}/approve`);
       await fetchRequests();
       refreshNavBadges();
+      pop(`Approved for ${req.requester.name}`);
     } catch (e) {
       setActionError(e.response?.data?.error || "Failed to approve request");
+      pop("Couldn't approve", { kind: "failed" });
     } finally {
       setActionLoading(null);
     }
   };
 
-  // ── Deny Flow ──
   const openDenyModal = (req) => {
-    setDenyModal({
-      id: req.id,
-      requesterName: req.requester.name,
-      accountName: req.account.name,
-    });
+    setDenyModal({ id: req.id, requesterName: req.requester.name, accountName: req.account.name });
     setDenyReason("");
     setDenyError("");
   };
@@ -88,12 +94,11 @@ export default function Approvals() {
     }
     setActionLoading(denyModal.id);
     try {
-      await api.patch(`/requests/${denyModal.id}/deny`, {
-        reason: denyReason.trim(),
-      });
+      await api.patch(`/requests/${denyModal.id}/deny`, { reason: denyReason.trim() });
       setDenyModal(null);
       await fetchRequests();
       refreshNavBadges();
+      pop("Request denied");
     } catch (e) {
       setDenyError(e.response?.data?.error || "Failed to deny request");
     } finally {
@@ -101,255 +106,128 @@ export default function Approvals() {
     }
   };
 
+  const cols = [
+    {
+      key: "requester",
+      label: "Requester",
+      sortValue: (r) => r.requester.name,
+      render: (r) => <span className="ov-cell-main">{r.requester.name}</span>,
+    },
+    { key: "account", label: "Entry", sortValue: (r) => r.account.name, render: (r) => r.account.name },
+    {
+      key: "submittedAt",
+      label: "Requested",
+      sortValue: (r) => new Date(r.submittedAt).getTime(),
+      num: false,
+      render: (r) => <RequestedAt value={r.submittedAt} />,
+    },
+    { key: "requestType", label: "Duration", render: (r) => formatRequestType(r.requestType) },
+    {
+      key: "reason",
+      label: "Reason",
+      sortable: false,
+      render: (r) => (
+        <div className="ov-cell-wrap">
+          {r.reason}
+          {(r.deviceName || r.location || r.internationalAccessRequested) && (
+            <div className="ov-tags">
+              {r.deviceName && <Tag icon="ui.phone-screen">{r.deviceName}</Tag>}
+              {r.location && (
+                <Tag icon="ui.place" tone="brand">
+                  {r.location}
+                </Tag>
+              )}
+              {r.internationalAccessRequested && (
+                <Tag icon="ui.compass" tone="warning">
+                  Global
+                </Tag>
+              )}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "actions",
+      label: <span className="ok-sr">Actions</span>,
+      sortable: false,
+      num: true,
+      render: (r) => (
+        <span className="ov-row-actions">
+          <IconBtn
+            icon="ui.close"
+            size="sm"
+            label={`Deny ${r.requester.name}'s request`}
+            tip="Deny"
+            disabled={actionLoading === r.id}
+            onClick={() => openDenyModal(r)}
+          />
+          <Btn kind="filled" size="sm" icon="status.check" loading={actionLoading === r.id} onClick={() => handleApprove(r)}>
+            Approve
+          </Btn>
+        </span>
+      ),
+    },
+  ];
+
   return (
-    <div className="max-w-7xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-[var(--text-primary)]">Pending Approvals</h1>
-        <p className="mt-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-          Review and action pending access requests.
-        </p>
-      </div>
-
-      {actionError && (
-        <div className="mb-4 flex items-center justify-between gap-3 px-4 py-3 rounded-md bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 text-brand-red text-sm">
-          <span>{actionError}</span>
-          <button onClick={() => setActionError("")} className="text-brand-red font-medium">Dismiss</button>
-        </div>
-      )}
-
-      {/* Mobile: one card per request instead of a wide table */}
-      <div className="row-cards md:hidden">
-        {loading ? (
-          <div className="text-sm text-center py-6 text-muted">Loading...</div>
-        ) : requests.length === 0 ? (
-          <div className="text-sm text-center py-6 text-muted">No pending requests</div>
-        ) : (
-          requests.map((req) => (
-            <div key={req.id} className="row-card">
-              <div className="row-card-title">{req.requester.name}</div>
-              <div className="row-card-field">
-                <span className="rcf-label">Account</span>
-                <span className="rcf-value">{req.account.name}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Requested</span>
-                <span className="rcf-value"><RequestedAt value={req.submittedAt} /></span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Duration</span>
-                <span className="rcf-value">{formatRequestType(req.requestType)}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Reason</span>
-                <span className="rcf-value">{req.reason}</span>
-              </div>
-              {(req.deviceName || req.location || req.internationalAccessRequested) && (
-                <div className="flex flex-wrap gap-1 justify-end mt-2">
-                  {req.deviceName && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)]">
-                      <MonitorSmartphone className="w-3 h-3 mr-1" />
-                      {req.deviceName}
-                    </span>
-                  )}
-                  {req.location && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-blue-100 text-blue-800">
-                      <MapPin className="w-3 h-3 mr-1" />
-                      {req.location}
-                    </span>
-                  )}
-                  {req.internationalAccessRequested && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-amber-100 text-amber-800">
-                      <Globe className="w-3 h-3 mr-1" />
-                      Global
-                    </span>
-                  )}
-                </div>
-              )}
-              <div className="row-card-actions">
-                <button
-                  onClick={() => handleApprove(req)}
-                  disabled={actionLoading === req.id}
-                  className="btn btn-success btn-sm flex-1"
-                >
-                  <Check className="h-4 w-4" /> Approve
-                </button>
-                <button
-                  onClick={() => openDenyModal(req)}
-                  disabled={actionLoading === req.id}
-                  className="btn btn-danger btn-sm flex-1"
-                >
-                  <XIcon className="h-4 w-4" /> Deny
-                </button>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className="hidden md:block bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-[var(--border-subtle)]">
-        <div className="overflow-x-auto custom-scrollbar">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-          <thead className="bg-gray-50 dark:bg-[var(--bg-canvas)]">
-            <tr>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Requester
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Account
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Requested
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Duration
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Reason
-              </th>
-              <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody className="bg-white dark:bg-[var(--bg-surface)] divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-            {loading ? (
-              <tr>
-                <td
-                  colSpan="6"
-                  className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]"
-                >
-                  Loading...
-                </td>
-              </tr>
-            ) : requests.length === 0 ? (
-              <tr>
-                <td
-                  colSpan="6"
-                  className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]"
-                >
-                  No pending requests
-                </td>
-              </tr>
-            ) : (
-              requests.map((req) => (
-                <tr key={req.id}>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-[var(--text-primary)]">
-                    {req.requester.name}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {req.account.name}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    <RequestedAt value={req.submittedAt} />
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {formatRequestType(req.requestType)}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-500 dark:text-[var(--text-tertiary)] max-w-xs">
-                    <div className="truncate mb-1">{req.reason}</div>
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {req.deviceName && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-gray-100 dark:bg-[var(--bg-muted)] text-gray-800 dark:text-[var(--text-primary)]">
-                          <MonitorSmartphone className="w-3 h-3 mr-1" />
-                          {req.deviceName}
-                        </span>
-                      )}
-                      {req.location && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-blue-100 text-blue-800">
-                          <MapPin className="w-3 h-3 mr-1" />
-                          {req.location}
-                        </span>
-                      )}
-                      {req.internationalAccessRequested && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-amber-100 text-amber-800">
-                          <Globe className="w-3 h-3 mr-1" />
-                          Global
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-                    <button
-                      onClick={() => handleApprove(req)}
-                      disabled={actionLoading === req.id}
-                      className="text-brand-green hover:text-green-700 disabled:opacity-50 disabled:cursor-not-allowed inline-flex cursor-pointer"
-                      title="Approve"
-                    >
-                      <Check className="h-5 w-5" />
-                    </button>
-                    <button
-                      onClick={() => openDenyModal(req)}
-                      disabled={actionLoading === req.id}
-                      className="text-brand-red hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed inline-flex cursor-pointer"
-                      title="Deny"
-                    >
-                      <XIcon className="h-5 w-5" />
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        </div>
-      </div>
-
-      {/* ── Deny Confirmation Modal ── */}
-      {denyModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-center justify-center min-h-screen px-4">
-            <div
-              className="fixed inset-0 bg-gray-500 bg-opacity-75"
-              onClick={() => setDenyModal(null)}
-            />
-            <div className="relative bg-white dark:bg-[var(--bg-surface)] rounded-lg shadow-xl max-w-md w-full p-6 z-10">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-[var(--text-primary)] mb-2">
-                Deny Access Request
-              </h3>
-              <p className="text-sm text-gray-600 dark:text-[var(--text-secondary)] mb-4">
-                You are denying access for{" "}
-                <span className="font-medium text-gray-900 dark:text-[var(--text-primary)]">
-                  {denyModal.requesterName}
-                </span>{" "}
-                to{" "}
-                <span className="font-medium text-gray-900 dark:text-[var(--text-primary)]">
-                  {denyModal.accountName}
-                </span>
-                . Please provide a reason.
-              </p>
-              <textarea
-                value={denyReason}
-                onChange={(e) => {
-                  setDenyReason(e.target.value);
-                  setDenyError("");
-                }}
-                placeholder="Reason for denial..."
-                rows={3}
-                className="w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md px-3 py-2 text-sm focus:outline-hidden focus:ring-brand-red focus:border-brand-red resize-none"
-                autoFocus
-              />
-              {denyError && (
-                <p className="text-xs text-brand-red mt-2">{denyError}</p>
-              )}
-              <div className="mt-5 flex justify-end space-x-3">
-                <button
-                  onClick={() => setDenyModal(null)}
-                  className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] border border-gray-300 dark:border-[var(--border-default)] rounded-md hover:bg-gray-50 dark:bg-[var(--bg-canvas)]"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={confirmDeny}
-                  disabled={actionLoading}
-                  className="px-4 py-2 text-sm font-medium text-white bg-brand-red rounded-md hover:bg-red-700 disabled:opacity-50"
-                >
-                  Deny Access
-                </button>
-              </div>
-            </div>
+    <div className="page ov-mpage">
+      <div className="page-inner">
+        {actionError && (
+          <div className="ov-mpage-error" role="alert">
+            <span>{actionError}</span>
+            <IconBtn icon="ui.close" size="sm" label="Dismiss" onClick={() => setActionError("")} />
           </div>
-        </div>
-      )}
+        )}
+
+        <section className="ok-card">
+          <Head
+            icon="object.approval"
+            tone="brand"
+            title="Pending"
+            tools={requests.length ? <span className="ok-count-pill">{requests.length}</span> : null}
+          />
+          {loading ? (
+            <Skeleton kind="row" n={4} />
+          ) : loadError ? (
+            <ErrorState text="Couldn't load requests." onRetry={fetchRequests} />
+          ) : (
+            <Table
+              caption="Pending access requests"
+              cols={cols}
+              rows={requests}
+              n={25}
+              empty={<Empty icon="status.done" tone="success" text="No pending requests." />}
+            />
+          )}
+        </section>
+      </div>
+
+      <Confirm
+        open={!!denyModal}
+        verb="Deny"
+        object={denyModal ? `${denyModal.requesterName} → ${denyModal.accountName}` : ""}
+        text="A denied request can't be reopened; they'd have to request again."
+        keepLabel="Cancel"
+        icon="ui.close"
+        busy={!!denyModal && actionLoading === denyModal.id}
+        actionDisabled={!denyReason.trim()}
+        onCancel={() => setDenyModal(null)}
+        onConfirm={confirmDeny}
+      >
+        <Field
+          label="Reason"
+          type="textarea"
+          required
+          rows={3}
+          value={denyReason}
+          error={denyError || undefined}
+          onChange={(e) => {
+            setDenyReason(e.target.value);
+            setDenyError("");
+          }}
+        />
+      </Confirm>
     </div>
   );
 }

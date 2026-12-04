@@ -2,27 +2,75 @@ import React, { useState, useEffect } from "react";
 import api from "../lib/api";
 import { refreshNavBadges } from "../lib/navBadges";
 import { format } from "date-fns";
-import { Check, Trash2, Edit2, X, RefreshCw } from "lucide-react";
 import { useAuth } from "../lib/authContext";
 import { CLEARANCE_TIERS } from "../lib/clearance";
+import {
+  Avatar,
+  Btn,
+  Check,
+  Confirm,
+  Empty,
+  ErrorState,
+  Field,
+  FilterBar,
+  Head,
+  IconBtn,
+  Popout,
+  SearchBox,
+  Skeleton,
+  Table,
+  TabPanel,
+  Tabs,
+  Tag,
+  Toggle,
+  useConfirm,
+  usePop,
+} from "../components/kit";
+
+/*
+ * Users & roles (Phase 10). Page app: filter bar (search · department ·
+ * Active/Deactivated · bulk select), then registrations waiting for approval
+ * (when any), then the users table. Editing moved from inline selects to one
+ * wide pop-out with tabs; the save still makes the same three calls in the
+ * same order (role → end date → profile). Deactivate and bulk delete go
+ * through Confirm and name the user(s); bulk delete keeps the typed
+ * "approve". The server enforces every rule (no self role change, ADMIN
+ * only); the hidden buttons here are UX.
+ */
+
+const ROLE_LABEL = { USER: "User", MANAGER: "Manager", ADMIN: "Admin" };
+const ROLE_TONE = { USER: "neutral", MANAGER: "brand", ADMIN: "warning" };
 
 export default function Users() {
   const [users, setUsers] = useState([]);
   const [collections, setCollections] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("");
-  const [editingUser, setEditingUser] = useState(null); // { id, name, email, role, endDate, ... }
+  const [editingUser, setEditingUser] = useState(null);
+  const [editTab, setEditTab] = useState("profile");
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState("");
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [bulkConfirmText, setBulkConfirmText] = useState("");
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [showBulkSelect, setShowBulkSelect] = useState(false);
-  const [activeTab, setActiveTab] = useState("active"); // "active" or "deactivated"
+  const [activeTab, setActiveTab] = useState("active"); // "active" | "deactivated"
   const { user: currentUser } = useAuth();
+  const confirm = useConfirm();
+  const pop = usePop();
+
+  const fail = (msg) => {
+    setError(msg);
+    pop(msg, { kind: "failed" });
+  };
 
   const fetchUsersAndCollections = async () => {
+    setLoadError(false);
     try {
       const [usersRes, collectionsRes, departmentsRes] = await Promise.all([
         api.get("/users"),
@@ -32,8 +80,8 @@ export default function Users() {
       setUsers(usersRes.data);
       setCollections(collectionsRes.data);
       setDepartments(departmentsRes.data);
-    } catch (e) {
-      console.error("Failed to load data");
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -43,61 +91,65 @@ export default function Users() {
     fetchUsersAndCollections();
   }, []);
 
-  const handleApprove = async (id) => {
+  const handleApprove = async (u) => {
+    setError("");
     try {
-      await api.patch(`/users/${id}/approve`);
+      await api.patch(`/users/${u.id}/approve`);
       await fetchUsersAndCollections();
       refreshNavBadges();
-    } catch (e) {
-      alert("Failed to approve user");
+      pop(`${u.name} approved`);
+    } catch {
+      fail("Failed to approve user");
     }
   };
 
-  const handleDecline = async (id) => {
+  const handleDecline = async (u) => {
+    setError("");
     try {
-      await api.patch(`/users/${id}/decline`);
+      await api.patch(`/users/${u.id}/decline`);
       await fetchUsersAndCollections();
       refreshNavBadges();
-    } catch (e) {
-      alert("Failed to decline user");
+      pop(`${u.name} declined`);
+    } catch {
+      fail("Failed to decline user");
     }
   };
 
-  const handleDeactivate = async (id) => {
+  const handleDeactivate = async (u) => {
     if (
-      !window.confirm(
-        "Are you sure you want to deactivate this user and revoke all their grants?",
-      )
+      !(await confirm({
+        verb: "Deactivate",
+        object: u.name || u.email || "this user",
+        icon: "ui.lock",
+        text: "They lose access at once and all their grants are revoked.",
+      }))
     )
       return;
+    setError("");
     try {
-      await api.delete(`/users/${id}`);
+      await api.delete(`/users/${u.id}`);
       await fetchUsersAndCollections();
       refreshNavBadges();
+      pop(`${u.name} deactivated`);
     } catch (e) {
-      alert(e.response?.data?.error || "Failed to deactivate user");
+      fail(e.response?.data?.error || "Failed to deactivate user");
     }
   };
 
-  const handleRoleChange = async (id, newRole) => {
+  const handleRestore = async (u) => {
+    setError("");
     try {
-      await api.patch(`/users/${id}/role`, { role: newRole });
+      await api.patch(`/users/${u.id}/approve`);
       await fetchUsersAndCollections();
+      pop(`${u.name} restored`);
     } catch (e) {
-      alert(e.response?.data?.error || "Failed to change role");
-    }
-  };
-
-  const handleDepartmentChange = async (id, newDepartment) => {
-    try {
-      await api.patch(`/users/${id}/profile`, { department: newDepartment });
-      await fetchUsersAndCollections();
-    } catch (e) {
-      alert(e.response?.data?.error || "Failed to change department");
+      fail(e.response?.data?.error || "Failed to restore user");
     }
   };
 
   const openEditModal = (u) => {
+    setEditError("");
+    setEditTab("profile");
     setEditingUser({
       id: u.id,
       name: u.name,
@@ -107,11 +159,13 @@ export default function Users() {
       startDate: u.startDate ? new Date(u.startDate).toISOString().split("T")[0] : "",
       clearanceLevel: u.clearanceLevel || "",
       endDate: u.endDate ? new Date(u.endDate).toISOString().split("T")[0] : "",
-      managedCollectionIds: u.managedCollections?.map(c => c.id) || [],
+      managedCollectionIds: u.managedCollections?.map((c) => c.id) || [],
     });
   };
 
   const handleEditSave = async () => {
+    setSaving(true);
+    setEditError("");
     try {
       const original = users.find((u) => u.id === editingUser.id);
       if (original.role !== editingUser.role) {
@@ -120,19 +174,36 @@ export default function Users() {
       await api.patch(`/users/${editingUser.id}/enddate`, {
         endDate: editingUser.endDate || null,
       });
-      // Update profile fields (department, startDate, clearanceLevel, managedCollections)
       await api.patch(`/users/${editingUser.id}/profile`, {
         department: editingUser.department, // Required field
         startDate: editingUser.startDate || null,
         clearanceLevel: editingUser.clearanceLevel || null,
         managedCollectionIds: editingUser.role === "MANAGER" ? editingUser.managedCollectionIds : [],
       });
+      const name = editingUser.name;
       setEditingUser(null);
       await fetchUsersAndCollections();
+      pop(`${name} saved`);
     } catch (e) {
-      alert(e.response?.data?.error || "Failed to update user");
+      setEditError(e.response?.data?.error || "Failed to update user");
+      pop("Couldn't save", { kind: "failed" });
+    } finally {
+      setSaving(false);
     }
   };
+
+  const filteredUsers = users.filter((u) => {
+    const q = searchQuery.toLowerCase();
+    const matchesSearch = u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+    const matchesDept = departmentFilter ? u.department === departmentFilter : true;
+    const matchesTab = activeTab === "active" ? !u.revoked : u.revoked;
+    return matchesSearch && matchesDept && matchesTab;
+  });
+  const pendingUsers = activeTab === "active" ? filteredUsers.filter((u) => !u.active && !u.revoked) : [];
+  const listedUsers = activeTab === "active" ? filteredUsers.filter((u) => u.active || u.revoked) : filteredUsers;
+
+  const selectableUsers = listedUsers.filter((u) => u.id !== currentUser.id);
+  const allSelected = selectedIds.size > 0 && selectedIds.size === selectableUsers.length;
 
   const toggleSelect = (id) => {
     setSelectedIds((prev) => {
@@ -142,625 +213,403 @@ export default function Users() {
       return next;
     });
   };
-
-  const selectableUsers = () => filteredUsers.filter((u) => u.id !== currentUser.id);
-
-  const toggleSelectAll = () => {
-    const selectable = selectableUsers();
-    setSelectedIds((prev) =>
-      prev.size === selectable.length ? new Set() : new Set(selectable.map((u) => u.id)),
-    );
-  };
+  const toggleSelectAll = () =>
+    setSelectedIds(allSelected ? new Set() : new Set(selectableUsers.map((u) => u.id)));
 
   const handleBulkDelete = async () => {
     setBulkDeleting(true);
     try {
+      const n = selectedIds.size;
       await api.post("/users/bulk-delete", { userIds: [...selectedIds] });
       setSelectedIds(new Set());
       setBulkConfirmOpen(false);
       setBulkConfirmText("");
       await fetchUsersAndCollections();
       refreshNavBadges();
+      pop(`${n} ${n === 1 ? "user" : "users"} deleted`);
     } catch (e) {
-      alert(e.response?.data?.error || "Failed to delete selected users");
+      setBulkConfirmOpen(false);
+      fail(e.response?.data?.error || "Failed to delete selected users");
     } finally {
       setBulkDeleting(false);
     }
   };
 
-  const handleRestore = async (id) => {
-    try {
-      await api.patch(`/users/${id}/approve`);
-      await fetchUsersAndCollections();
-    } catch (e) {
-      alert(e.response?.data?.error || "Failed to restore user");
-    }
+  const switchTab = (t) => {
+    setActiveTab(t);
+    setSelectedIds(new Set());
+    if (t === "deactivated") setShowBulkSelect(false);
   };
 
-  const filteredUsers = users.filter((u) => {
-    const matchesSearch =
-      u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.email.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesDept = departmentFilter ? u.department === departmentFilter : true;
-    const matchesTab = activeTab === "active" ? !u.revoked : u.revoked;
-    return matchesSearch && matchesDept && matchesTab;
-  });
+  const countActive = users.filter((u) => !u.revoked).length;
+  const countDeactivated = users.length - countActive;
+  const selectedUsers = users.filter((u) => selectedIds.has(u.id));
+
+  const userCell = (u) => (
+    <span className="ok-row-flex">
+      <Avatar name={u.name} size="sm" />
+      <span className="ov-mini-txt">
+        <span className="ov-cell-main">{u.name}</span>
+        <span className="ov-cell-sub ok-ell">{u.email}</span>
+      </span>
+    </span>
+  );
+
+  const cols = [
+    ...(showBulkSelect
+      ? [
+          {
+            key: "pick",
+            sortable: false,
+            label: (
+              <Check
+                label={<span className="ok-sr">Select all</span>}
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                disabled={!selectableUsers.length}
+              />
+            ),
+            render: (u) =>
+              u.id !== currentUser.id ? (
+                <Check
+                  label={<span className="ok-sr">Select {u.name}</span>}
+                  checked={selectedIds.has(u.id)}
+                  onChange={() => toggleSelect(u.id)}
+                />
+              ) : null,
+          },
+        ]
+      : []),
+    { key: "name", label: "User", render: userCell },
+    {
+      key: "role",
+      label: "Role",
+      render: (u) => <Tag tone={ROLE_TONE[u.role]}>{ROLE_LABEL[u.role] || u.role}</Tag>,
+    },
+    { key: "department", label: "Department", render: (u) => u.department || <span className="ov-sub">–</span> },
+    {
+      key: "createdAt",
+      label: "Joined",
+      sortValue: (u) => new Date(u.createdAt).getTime(),
+      render: (u) => format(new Date(u.createdAt), "MMM d, yyyy"),
+    },
+    {
+      key: "endDate",
+      label: "End date",
+      sortValue: (u) => (u.endDate ? new Date(u.endDate).getTime() : null),
+      render: (u) => (u.endDate ? format(new Date(u.endDate), "MMM d, yyyy") : <span className="ov-sub">–</span>),
+    },
+    {
+      key: "actions",
+      label: <span className="ok-sr">Actions</span>,
+      sortable: false,
+      num: true,
+      render: (u) => {
+        if (u.revoked)
+          return (
+            <Btn size="sm" kind="tonal" icon="ui.undo" onClick={() => handleRestore(u)}>
+              Restore
+            </Btn>
+          );
+        if (u.id === currentUser.id) return <span className="ov-sub">You</span>;
+        return (
+          <span className="ov-row-actions">
+            <IconBtn icon="ui.edit" size="sm" label={`Edit ${u.name}`} tip="Edit" onClick={() => openEditModal(u)} />
+            <IconBtn icon="ui.lock" size="sm" label={`Deactivate ${u.name}`} tip="Deactivate" onClick={() => handleDeactivate(u)} />
+          </span>
+        );
+      },
+    },
+  ];
+
+  const pendingCols = [
+    { key: "name", label: "User", render: userCell },
+    { key: "department", label: "Department", render: (u) => u.department || <span className="ov-sub">–</span> },
+    {
+      key: "createdAt",
+      label: "Registered",
+      sortValue: (u) => new Date(u.createdAt).getTime(),
+      render: (u) => format(new Date(u.createdAt), "MMM d, yyyy, h:mm a"),
+    },
+    {
+      key: "actions",
+      label: <span className="ok-sr">Actions</span>,
+      sortable: false,
+      num: true,
+      render: (u) => (
+        <span className="ov-row-actions">
+          <IconBtn icon="ui.edit" size="sm" label={`Edit ${u.name}`} tip="Edit" onClick={() => openEditModal(u)} />
+          <IconBtn icon="ui.close" size="sm" label={`Decline ${u.name}`} tip="Decline" onClick={() => handleDecline(u)} />
+          <Btn kind="filled" size="sm" icon="status.check" onClick={() => handleApprove(u)}>
+            Approve
+          </Btn>
+        </span>
+      ),
+    },
+  ];
+
+  const deptOptions = departments.map((d) => ({ value: d.name, label: d.name }));
+  const setEdit = (patch) => setEditingUser((e) => ({ ...e, ...patch }));
 
   return (
-    <div className="max-w-7xl mx-auto">
-      {/* Title section */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-[var(--text-primary)]">Users & Roles</h1>
-        <p className="mt-2 text-sm text-gray-700 dark:text-[var(--text-secondary)]">
-          Manage user access, approve registrations, and assign roles.
-        </p>
-      </div>
-
-      {/* Tabs */}
-      <div className="mb-6 border-b border-gray-200 dark:border-[var(--border-subtle)] flex gap-6">
-        <button
-          onClick={() => {
-            setActiveTab("active");
-            setSelectedIds(new Set());
-          }}
-          className={`pb-3 text-sm font-semibold border-b-2 transition-colors ${
-            activeTab === "active"
-              ? "border-brand-blue text-brand-blue"
-              : "border-transparent text-gray-500 hover:text-gray-700 dark:text-[var(--text-tertiary)] dark:hover:text-[var(--text-primary)]"
-          }`}
-        >
-          Active
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab("deactivated");
-            setSelectedIds(new Set());
-            setShowBulkSelect(false);
-          }}
-          className={`pb-3 text-sm font-semibold border-b-2 transition-colors ${
-            activeTab === "deactivated"
-              ? "border-brand-red text-brand-red"
-              : "border-transparent text-gray-500 hover:text-gray-700 dark:text-[var(--text-tertiary)] dark:hover:text-[var(--text-primary)]"
-          }`}
-        >
-          Deactivated
-        </button>
-      </div>
-
-      {/* Filters (Search by email/name, department, and bulk select) */}
-      <div className="mb-6 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-        <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center w-full sm:w-auto">
-          <input
-            type="text"
-            placeholder="Search by name or email..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 text-sm focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue w-full sm:w-64"
-          />
-          <select
-            value={departmentFilter}
-            onChange={(e) => setDepartmentFilter(e.target.value)}
-            className="border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 text-sm focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.name}>{d.name}</option>
-            ))}
-          </select>
-        </div>
-
-        {activeTab === "active" && (
-          <div className="flex items-center gap-2 self-end sm:self-auto">
-            <span className="text-xs font-medium text-gray-700 dark:text-[var(--text-secondary)]">Bulk Select</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showBulkSelect}
-              onClick={() => {
-                setShowBulkSelect(!showBulkSelect);
-                if (showBulkSelect) {
-                  setSelectedIds(new Set());
-                }
-              }}
-              className={`relative inline-flex shrink-0 h-5 w-9 border-2 border-transparent rounded-full cursor-pointer transition-colors focus:outline-hidden focus:ring-2 focus:ring-brand-red ${
-                showBulkSelect ? "bg-brand-red" : "bg-gray-200 dark:bg-gray-700"
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-sm transform transition-transform ${
-                  showBulkSelect ? "translate-x-4" : "translate-x-0"
-                }`}
+    <div className="page ov-mpage">
+      <div className="page-inner">
+        <FilterBar
+          pills={
+            <>
+              <SearchBox placeholder="Search name or email" value={searchQuery} onChange={setSearchQuery} />
+              <Field
+                type="select"
+                aria-label="Department"
+                placeholder="All departments"
+                options={deptOptions}
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
               />
-            </button>
+            </>
+          }
+          seg={{
+            label: "Show",
+            value: activeTab,
+            onChange: switchTab,
+            items: [
+              { value: "active", label: `Active ${countActive}`, icon: "object.people" },
+              { value: "deactivated", label: `Deactivated ${countDeactivated}`, icon: "ui.lock" },
+            ],
+          }}
+          actions={
+            activeTab === "active" ? (
+              <Toggle
+                label="Bulk select"
+                showLabel
+                on={showBulkSelect}
+                onChange={(on) => {
+                  setShowBulkSelect(on);
+                  if (!on) setSelectedIds(new Set());
+                }}
+              />
+            ) : null
+          }
+        />
+
+        {error && (
+          <div className="ov-mpage-error" role="alert">
+            <span>{error}</span>
+            <IconBtn icon="ui.close" size="sm" label="Dismiss" onClick={() => setError("")} />
           </div>
         )}
-      </div>
 
-      {showBulkSelect && selectedIds.size > 0 && (
-        <div className="mb-4 flex items-center justify-between bg-red-50 border border-red-200 rounded-md px-4 py-3">
-          <span className="text-sm font-medium text-red-800">{selectedIds.size} user(s) selected</span>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setSelectedIds(new Set())}
-              className="text-sm text-gray-600 dark:text-[var(--text-secondary)] hover:underline"
-            >
-              Clear
-            </button>
-            <button
-              onClick={() => setBulkConfirmOpen(true)}
-              className="btn btn-danger btn-sm"
-            >
-              <Trash2 className="h-4 w-4" /> Delete Selected
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile: one card per user instead of a wide table */}
-      <div className="row-cards md:hidden">
         {loading ? (
-          <div className="text-sm text-center py-6 text-muted">Loading...</div>
+          <section className="ok-card">
+            <Skeleton kind="row" n={6} />
+          </section>
+        ) : loadError ? (
+          <section className="ok-card">
+            <ErrorState text="Couldn't load users." onRetry={fetchUsersAndCollections} />
+          </section>
         ) : (
-          filteredUsers.map((u) => (
-            <div key={u.id} className={`row-card ${!u.active ? "bg-amber-50" : ""}`}>
-              <div className="row-card-title flex items-center gap-2">
-                {showBulkSelect && u.id !== currentUser.id && (
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(u.id)}
-                    onChange={() => toggleSelect(u.id)}
-                    className="rounded-sm border-gray-300 dark:border-[var(--border-default)] text-brand-red focus:ring-brand-red"
+          <>
+            {pendingUsers.length > 0 && (
+              <section className="ok-card">
+                <Head
+                  icon="ui.user-add"
+                  tone="warning"
+                  title="Waiting for approval"
+                  tools={<span className="ok-count-pill">{pendingUsers.length}</span>}
+                />
+                <Table caption="Registrations waiting for approval" cols={pendingCols} rows={pendingUsers} n={10} />
+              </section>
+            )}
+
+            <section className="ok-card">
+              <Head
+                icon={activeTab === "active" ? "object.people" : "ui.lock"}
+                tone={activeTab === "active" ? "people" : "neutral"}
+                title={activeTab === "active" ? "Users" : "Deactivated"}
+                tools={
+                  showBulkSelect && selectedIds.size > 0 ? (
+                    <>
+                      <Btn kind="text" size="sm" onClick={() => setSelectedIds(new Set())}>
+                        Clear {selectedIds.size}
+                      </Btn>
+                      <Btn kind="danger" size="sm" icon="ui.trash" onClick={() => setBulkConfirmOpen(true)}>
+                        Delete selected
+                      </Btn>
+                    </>
+                  ) : null
+                }
+              />
+              <Table
+                caption={activeTab === "active" ? "Users" : "Deactivated users"}
+                cols={cols}
+                rows={listedUsers}
+                n={25}
+                empty={
+                  <Empty
+                    icon={searchQuery || departmentFilter ? "ui.filter" : "object.people"}
+                    text={searchQuery || departmentFilter ? "No users match these filters." : activeTab === "active" ? "No users yet." : "No deactivated users."}
+                    action={
+                      searchQuery || departmentFilter
+                        ? {
+                            label: "Clear filters",
+                            icon: "ui.close",
+                            onClick: () => {
+                              setSearchQuery("");
+                              setDepartmentFilter("");
+                            },
+                          }
+                        : undefined
+                    }
                   />
-                )}
-                {u.name}
-                {!u.active && !u.revoked && (
-                  <span className="ml-2 bg-amber-100 text-brand-amber px-2 py-0.5 rounded-full text-xs font-medium">
-                    Pending
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-muted -mt-2 mb-2 truncate">{u.email}</div>
-
-              <div className="row-card-field">
-                <span className="rcf-label">Role</span>
-                <select
-                  value={u.role}
-                  onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                  disabled={u.id === currentUser.id || u.revoked}
-                  className="text-sm border-gray-300 dark:border-[var(--border-default)] rounded-md focus:ring-brand-blue focus:border-brand-blue disabled:opacity-50 disabled:bg-gray-100 dark:bg-[var(--bg-muted)]"
-                >
-                  <option value="USER">User</option>
-                  <option value="MANAGER">Manager</option>
-                  {u.role === "ADMIN" && <option value="ADMIN">Admin</option>}
-                </select>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Department</span>
-                <select
-                  value={u.department || ""}
-                  onChange={(e) => handleDepartmentChange(u.id, e.target.value)}
-                  disabled={u.id === currentUser.id || u.revoked}
-                  className="text-sm border-gray-300 dark:border-[var(--border-default)] rounded-md focus:ring-brand-blue focus:border-brand-blue disabled:opacity-50 disabled:bg-gray-100 dark:bg-[var(--bg-muted)]"
-                >
-                  <option value="">-- Not set --</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.name}>{d.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">Joined</span>
-                <span className="rcf-value">{format(new Date(u.createdAt), "MMM d, yyyy, h:mm a")}</span>
-              </div>
-              <div className="row-card-field">
-                <span className="rcf-label">End Date</span>
-                <span className="rcf-value">{u.endDate ? format(new Date(u.endDate), "MMM d, yyyy") : "—"}</span>
-              </div>
-
-              {!u.active && !u.revoked && (
-                <div className="row-card-actions">
-                  <button onClick={() => handleApprove(u.id)} className="btn btn-success btn-sm flex-1">
-                    <Check className="h-4 w-4" /> Approve
-                  </button>
-                  <button onClick={() => handleDecline(u.id)} className="btn btn-danger btn-sm flex-1">
-                    <X className="h-4 w-4" /> Decline
-                  </button>
-                </div>
-              )}
-              {u.active && !u.revoked && u.id !== currentUser.id && (
-                <div className="row-card-actions">
-                  <button onClick={() => openEditModal(u)} className="btn btn-secondary btn-sm flex-1">
-                    <Edit2 className="h-4 w-4" /> Edit
-                  </button>
-                  <button onClick={() => handleDeactivate(u.id)} className="btn btn-danger btn-sm flex-1">
-                    <Trash2 className="h-4 w-4" /> Deactivate
-                  </button>
-                </div>
-              )}
-              {u.revoked && (
-                <div className="row-card-actions">
-                  <button onClick={() => handleRestore(u.id)} className="btn btn-success btn-sm flex-1 flex items-center justify-center gap-1">
-                    <RefreshCw className="h-4 w-4" /> Restore User
-                  </button>
-                </div>
-              )}
-            </div>
-          ))
+                }
+              />
+            </section>
+          </>
         )}
       </div>
 
-      <div className="hidden md:block bg-white dark:bg-[var(--bg-surface)] shadow-sm rounded-lg border border-gray-200 dark:border-[var(--border-subtle)] overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-          <thead className="bg-gray-50 dark:bg-[var(--bg-canvas)]">
-            <tr>
-              {showBulkSelect && (
-                <th className="px-6 py-3 text-left w-10">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.size > 0 && selectedIds.size === selectableUsers().length}
-                    onChange={toggleSelectAll}
-                    className="rounded-sm border-gray-300 dark:border-[var(--border-default)] text-brand-red focus:ring-brand-red"
-                  />
-                </th>
-              )}
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                User
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Role
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Department
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Joined
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                End Date
-              </th>
-              <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-[var(--text-tertiary)] uppercase">
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody className="bg-white dark:bg-[var(--bg-surface)] divide-y divide-gray-200 dark:divide-[var(--border-subtle)]">
-            {loading ? (
-              <tr>
-                <td
-                  colSpan={showBulkSelect ? "7" : "6"}
-                  className="px-6 py-4 text-center text-sm text-gray-500 dark:text-[var(--text-tertiary)]"
-                >
-                  Loading...
-                </td>
-              </tr>
-            ) : (
-              filteredUsers.map((u) => (
-                <tr key={u.id} className={!u.active ? "bg-amber-50" : ""}>
-                  {showBulkSelect && (
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      {u.id !== currentUser.id && (
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.has(u.id)}
-                          onChange={() => toggleSelect(u.id)}
-                          className="rounded-sm border-gray-300 dark:border-[var(--border-default)] text-brand-red focus:ring-brand-red"
-                        />
-                      )}
-                    </td>
-                  )}
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900 dark:text-[var(--text-primary)] flex items-center">
-                      {u.name}
-                      {!u.active && !u.revoked && (
-                        <span className="ml-2 bg-amber-100 text-brand-amber px-2 py-0.5 rounded-full text-xs font-medium">
-                          Pending
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-sm text-gray-500 dark:text-[var(--text-tertiary)]">{u.email}</div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <select
-                      value={u.role}
-                      onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                      disabled={u.id === currentUser.id || u.revoked}
-                      className="text-sm border-gray-300 dark:border-[var(--border-default)] rounded-md focus:ring-brand-blue focus:border-brand-blue disabled:opacity-50 disabled:bg-gray-100 dark:bg-[var(--bg-muted)]"
-                    >
-                      <option value="USER">User</option>
-                      <option value="MANAGER">Manager</option>
-                      {u.role === "ADMIN" && <option value="ADMIN">Admin</option>}
-                    </select>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <select
-                      value={u.department || ""}
-                      onChange={(e) => handleDepartmentChange(u.id, e.target.value)}
-                      disabled={u.id === currentUser.id || u.revoked}
-                      className="text-sm border-gray-300 dark:border-[var(--border-default)] rounded-md focus:ring-brand-blue focus:border-brand-blue disabled:opacity-50 disabled:bg-gray-100 dark:bg-[var(--bg-muted)]"
-                    >
-                      <option value="">-- Not set --</option>
-                      {departments.map((d) => (
-                        <option key={d.id} value={d.name}>{d.name}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {format(new Date(u.createdAt), "MMM d, yyyy, h:mm a")}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-[var(--text-tertiary)]">
-                    {u.endDate ? format(new Date(u.endDate), "MMM d, yyyy") : "—"}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-                    {!u.active && !u.revoked && (
-                      <>
-                        <button
-                          onClick={() => handleApprove(u.id)}
-                          className="text-brand-green hover:text-green-700 inline-flex cursor-pointer"
-                          title="Approve"
-                        >
-                          <Check className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => handleDecline(u.id)}
-                          className="text-brand-red hover:text-red-700 inline-flex ml-2 cursor-pointer"
-                          title="Decline"
-                        >
-                          <X className="h-5 w-5" />
-                        </button>
-                      </>
-                    )}
-                    {u.active && !u.revoked && u.id !== currentUser.id && (
-                      <>
-                        <button
-                          onClick={() => openEditModal(u)}
-                          className="text-brand-blue hover:text-blue-700 inline-flex cursor-pointer"
-                          title="Edit User"
-                        >
-                          <Edit2 className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeactivate(u.id)}
-                          className="text-brand-red hover:text-red-700 inline-flex ml-2 cursor-pointer"
-                          title="Deactivate"
-                        >
-                          <Trash2 className="h-5 w-5" />
-                        </button>
-                      </>
-                    )}
-                    {u.revoked && (
-                      <button
-                        onClick={() => handleRestore(u.id)}
-                        className="text-brand-green hover:text-green-700 inline-flex items-center gap-1 cursor-pointer"
-                        title="Restore User"
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                        <span className="text-sm font-medium">Restore</span>
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        </div>
-      </div>
-
-      {/* Edit User Modal */}
-      {editingUser && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-start justify-center min-h-screen px-4 pt-20 pb-10 text-center sm:items-center sm:pt-4 sm:pb-4">
-            <div
-              className="fixed inset-0 transition-opacity bg-gray-500 bg-opacity-75"
-              onClick={() => setEditingUser(null)}
+      <Popout
+        open={!!editingUser}
+        onClose={() => !saving && setEditingUser(null)}
+        dismissable={!saving}
+        wide
+        icon="ui.profile"
+        tone="people"
+        title={editingUser?.name || ""}
+        hint={editingUser?.email}
+        action="Save changes"
+        actionLoading={saving}
+        onAction={handleEditSave}
+        foot={editError ? <span className="ov-inline-error" role="alert">{editError}</span> : null}
+      >
+        {editingUser && (
+          <>
+            <Tabs
+              idBase="user-edit"
+              label="Edit user"
+              value={editTab}
+              onChange={setEditTab}
+              items={[
+                { value: "profile", label: "Profile", icon: "object.id-card" },
+                { value: "role", label: "Role & clearance", icon: "ui.admin" },
+                { value: "collections", label: "Collections", icon: "ui.folder-open" },
+                { value: "end", label: "End date", icon: "ui.calendar" },
+              ]}
             />
-            <div className="relative inline-block w-full max-w-md p-6 my-4 overflow-hidden text-left align-middle transition-all transform bg-white dark:bg-[var(--bg-surface)] rounded-lg shadow-xl sm:my-8">
-              <div className="flex justify-between items-center mb-5 border-b pb-4">
-                <h3 className="text-lg font-medium leading-6 text-gray-900 dark:text-[var(--text-primary)]">
-                  Edit User
-                </h3>
-                <button
-                  onClick={() => setEditingUser(null)}
-                  className="text-gray-400 dark:text-[var(--text-tertiary)] hover:text-gray-500 dark:text-[var(--text-tertiary)]"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    Name
-                  </label>
-                  <p className="mt-1 text-sm text-gray-900 dark:text-[var(--text-primary)] bg-gray-50 dark:bg-[var(--bg-canvas)] px-3 py-2 rounded-md">
-                    {editingUser.name}
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    Email
-                  </label>
-                  <p className="mt-1 text-sm text-gray-900 dark:text-[var(--text-primary)] bg-gray-50 dark:bg-[var(--bg-canvas)] px-3 py-2 rounded-md">
-                    {editingUser.email}
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    Role
-                  </label>
-                  <select
-                    value={editingUser.role}
-                    onChange={(e) =>
-                      setEditingUser({ ...editingUser, role: e.target.value })
-                    }
-                    className="mt-1 block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                  >
-                    <option value="USER">User</option>
-                    <option value="MANAGER">Manager</option>
-                    <option value="ADMIN">Admin</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    Department
-                  </label>
-                  <select
+            <TabPanel idBase="user-edit" value={editTab} className="ov-expand">
+              {editTab === "profile" && (
+                <div className="ov-form-grid">
+                  <Field label="Name" icon="field.f-text" value={editingUser.name} readOnly />
+                  <Field label="Email" icon="field.f-email" value={editingUser.email} readOnly />
+                  <Field
+                    label="Department"
+                    type="select"
+                    icon="object.org"
+                    placeholder="Not set"
+                    options={deptOptions}
                     value={editingUser.department}
-                    onChange={(e) =>
-                      setEditingUser({ ...editingUser, department: e.target.value })
-                    }
-                    className="mt-1 block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                  >
-                    <option value="">-- Not set --</option>
-                    {departments.map((d) => (
-                      <option key={d.id} value={d.name}>{d.name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {editingUser.role === "MANAGER" && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)] mb-1">
-                      Managed Collections
-                    </label>
-                    <div className="bg-gray-50 dark:bg-[var(--bg-canvas)] p-3 rounded-md border border-gray-200 dark:border-[var(--border-subtle)] max-h-40 overflow-y-auto space-y-2">
-                      {collections.map(c => (
-                        <label key={c.id} className="flex items-center space-x-2 text-sm">
-                          <input 
-                            type="checkbox"
-                            checked={editingUser.managedCollectionIds.includes(c.id)}
-                            onChange={(e) => {
-                              const newIds = e.target.checked 
-                                ? [...editingUser.managedCollectionIds, c.id]
-                                : editingUser.managedCollectionIds.filter(id => id !== c.id);
-                              setEditingUser({...editingUser, managedCollectionIds: newIds});
-                            }}
-                            className="rounded-sm border-gray-300 dark:border-[var(--border-default)] text-brand-blue focus:ring-brand-blue"
-                          />
-                          <span>{c.name}</span>
-                        </label>
-                      ))}
-                      {collections.length === 0 && (
-                        <span className="text-gray-500 dark:text-[var(--text-tertiary)] italic text-xs">No collections exist yet.</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    Start Date
-                  </label>
-                  <input
+                    onChange={(e) => setEdit({ department: e.target.value })}
+                  />
+                  <Field
+                    label="Start date"
                     type="date"
+                    icon="ui.calendar"
                     value={editingUser.startDate}
-                    onChange={(e) =>
-                      setEditingUser({ ...editingUser, startDate: e.target.value })
-                    }
-                    className="mt-1 block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
+                    onChange={(e) => setEdit({ startDate: e.target.value })}
                   />
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    Clearance Level
-                  </label>
-                  <select
+              )}
+              {editTab === "role" && (
+                <div className="ov-form-grid">
+                  <Field
+                    label="Role"
+                    type="select"
+                    icon="ui.admin"
+                    options={[
+                      { value: "USER", label: "User" },
+                      { value: "MANAGER", label: "Manager" },
+                      { value: "ADMIN", label: "Admin" },
+                    ]}
+                    value={editingUser.role}
+                    onChange={(e) => setEdit({ role: e.target.value })}
+                  />
+                  <Field
+                    label="Clearance level"
+                    type="select"
+                    icon="ui.lock"
+                    placeholder="Not set"
+                    options={CLEARANCE_TIERS}
                     value={editingUser.clearanceLevel}
-                    onChange={(e) =>
-                      setEditingUser({ ...editingUser, clearanceLevel: e.target.value })
-                    }
-                    className="mt-1 block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
-                  >
-                    <option value="">-- Not set --</option>
-                    {CLEARANCE_TIERS.map((tier) => (
-                      <option key={tier} value={tier}>{tier}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[var(--text-secondary)]">
-                    End Date (for offboarding)
-                  </label>
-                  <input
-                    type="date"
-                    value={editingUser.endDate}
-                    onChange={(e) =>
-                      setEditingUser({
-                        ...editingUser,
-                        endDate: e.target.value,
-                      })
-                    }
-                    className="mt-1 block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-blue focus:border-brand-blue sm:text-sm"
+                    onChange={(e) => setEdit({ clearanceLevel: e.target.value })}
                   />
                 </div>
-              </div>
+              )}
+              {editTab === "collections" &&
+                (editingUser.role !== "MANAGER" ? (
+                  <Empty icon="ui.folder-open" text="Only Managers manage collections. Set the role to Manager first." />
+                ) : collections.length === 0 ? (
+                  <Empty icon="ui.folder-open" text="No collections exist yet." />
+                ) : (
+                  <div className="ov-form-stack">
+                    {collections.map((c) => (
+                      <Check
+                        key={c.id}
+                        label={c.name}
+                        checked={editingUser.managedCollectionIds.includes(c.id)}
+                        onChange={(on) =>
+                          setEdit({
+                            managedCollectionIds: on
+                              ? [...editingUser.managedCollectionIds, c.id]
+                              : editingUser.managedCollectionIds.filter((id) => id !== c.id),
+                          })
+                        }
+                      />
+                    ))}
+                  </div>
+                ))}
+              {editTab === "end" && (
+                <div className="ov-form-grid">
+                  <Field
+                    label="End date"
+                    type="date"
+                    icon="ui.calendar"
+                    hint="Offboarding: access ends on this day."
+                    value={editingUser.endDate}
+                    onChange={(e) => setEdit({ endDate: e.target.value })}
+                  />
+                </div>
+              )}
+            </TabPanel>
+          </>
+        )}
+      </Popout>
 
-              <div className="mt-5 pt-4 border-t sm:flex sm:flex-row-reverse">
-                <button
-                  onClick={handleEditSave}
-                  className="w-full inline-flex justify-center rounded-md border border-transparent shadow-xs px-4 py-2 bg-brand-blue text-base font-medium text-white hover:bg-blue-700 focus:outline-hidden sm:ml-3 sm:w-auto sm:text-sm"
-                >
-                  Save Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingUser(null)}
-                  className="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 dark:border-[var(--border-default)] shadow-xs px-4 py-2 bg-white dark:bg-[var(--bg-surface)] text-base font-medium text-gray-700 dark:text-[var(--text-secondary)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden sm:mt-0 sm:w-auto sm:text-sm"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Bulk delete confirmation — requires typing "approve" */}
-      {bulkConfirmOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-start justify-center min-h-screen px-4 pt-20 pb-10 text-center sm:items-center sm:pt-4 sm:pb-4">
-            <div
-              className="fixed inset-0 transition-opacity bg-gray-500 bg-opacity-75"
-              onClick={() => { setBulkConfirmOpen(false); setBulkConfirmText(""); }}
-            />
-            <div className="relative inline-block w-full max-w-md p-6 my-4 overflow-hidden text-left align-middle transition-all transform bg-white dark:bg-[var(--bg-surface)] rounded-lg shadow-xl sm:my-8">
-              <h3 className="text-lg font-medium leading-6 text-gray-900 dark:text-[var(--text-primary)] mb-2">
-                Delete {selectedIds.size} user(s)?
-              </h3>
-              <p className="text-sm text-gray-600 dark:text-[var(--text-secondary)] mb-4">
-                These users will be deactivated and all their access grants revoked. This action is logged
-                to the immutable audit log. Type <span className="font-mono font-semibold">approve</span> to
-                confirm.
-              </p>
-              <input
-                type="text"
-                autoFocus
-                value={bulkConfirmText}
-                onChange={(e) => setBulkConfirmText(e.target.value)}
-                placeholder="approve"
-                className="block w-full border border-gray-300 dark:border-[var(--border-default)] rounded-md py-2 px-3 focus:outline-hidden focus:ring-brand-red focus:border-brand-red sm:text-sm mb-4"
-              />
-              <div className="flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => { setBulkConfirmOpen(false); setBulkConfirmText(""); }}
-                  className="px-4 py-2 border border-gray-300 dark:border-[var(--border-default)] shadow-xs text-sm font-medium rounded-md text-gray-700 dark:text-[var(--text-secondary)] bg-white dark:bg-[var(--bg-surface)] hover:bg-gray-50 dark:bg-[var(--bg-canvas)] focus:outline-hidden"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkConfirmText.trim().toLowerCase() !== "approve" || bulkDeleting}
-                  onClick={handleBulkDelete}
-                  className="px-4 py-2 border border-transparent shadow-xs text-sm font-medium rounded-md text-white bg-brand-red hover:bg-red-700 focus:outline-hidden disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {bulkDeleting ? "Deleting..." : "Yes, Delete"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <Confirm
+        open={bulkConfirmOpen}
+        verb="Delete"
+        object={selectedUsers.length === 1 ? selectedUsers[0].name : `${selectedIds.size} users`}
+        text="They're deactivated and all their grants revoked. Type approve to confirm."
+        busy={bulkDeleting}
+        actionDisabled={bulkConfirmText.trim().toLowerCase() !== "approve"}
+        onCancel={() => {
+          setBulkConfirmOpen(false);
+          setBulkConfirmText("");
+        }}
+        onConfirm={handleBulkDelete}
+      >
+        {selectedUsers.length > 1 && (
+          <p className="ov-sub" style={{ marginBottom: "var(--space-2)" }}>
+            {selectedUsers.map((u) => u.name).join(", ")}
+          </p>
+        )}
+        <Field
+          label="Type approve"
+          value={bulkConfirmText}
+          onChange={(e) => setBulkConfirmText(e.target.value)}
+          placeholder="approve"
+          autoComplete="off"
+        />
+      </Confirm>
     </div>
   );
 }

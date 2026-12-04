@@ -187,37 +187,37 @@ export default function RevealOtp({ accountId, isAdmin, onRequestAccess, onGrant
     return (
       <div
         ref={containerRef}
-        className="inline-flex items-center space-x-2 bg-amber-50 px-3 py-1.5 rounded-md border border-amber-200"
+        className="ov-secret"
         onCopy={(e) => e.preventDefault()}
         onContextMenu={(e) => e.preventDefault()}
         onDragStart={(e) => e.preventDefault()}
       >
-        <ShieldOff className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+        <ShieldOff className="ov-secret-ic h-3.5 w-3.5 shrink-0" />
         <button
           type="button"
           onClick={handleCopy}
-          title="Click to copy"
-          className="font-mono text-gray-900 text-sm tracking-widest hover:bg-amber-100 rounded-sm px-1 -mx-1 transition-colors flex items-center gap-1"
+          data-tip="Click to copy"
+          className="ov-secret-val otp"
           style={{ userSelect: "none", WebkitUserSelect: "none", MozUserSelect: "none" }}
         >
           {otp.slice(0, 3)} {otp.slice(3)}
-          {copied ? <Check className="h-3 w-3 text-green-600" /> : <Copy className="h-3 w-3 opacity-50" />}
+          {copied ? <Check className="ov-ok-ic h-3 w-3" /> : <Copy className="h-3 w-3 opacity-50" />}
         </button>
-        {copied && <span className="text-xs text-green-600 font-medium">Copied!</span>}
+        {copied && <span className="ov-copied">Copied!</span>}
         {otpSecondsLeft !== null && (
-          <span className="text-xs text-amber-600" title="Time until this code rotates">
+          <span className="ov-secret-rot" data-tip="Time until this code rotates">
             ({otpSecondsLeft}s)
           </span>
         )}
         {screenTimeLeft !== null && screenTimeLeft > 0 && (
-          <div className="flex items-center justify-center min-w-[36px] px-1.5 h-7 rounded-full bg-white border border-amber-300 text-xs font-bold text-amber-600 shadow-xs shrink-0">
+          <div className="ov-secret-timer">
             {formatTime(screenTimeLeft)}
           </div>
         )}
         <button
           onClick={handleDone}
-          className="flex items-center justify-center w-7 h-7 rounded-full bg-green-100 border border-green-300 text-green-600 hover:bg-green-200 transition-colors shrink-0"
-          title="Done — hide code now"
+          className="ov-secret-done"
+          aria-label="Done — hide code now" data-tip="Done — hide code now"
         >
           <CheckCircle className="h-4 w-4" />
         </button>
@@ -227,17 +227,16 @@ export default function RevealOtp({ accountId, isAdmin, onRequestAccess, onGrant
 
   // Idle — OTP icon button
   return (
-    <div className="flex items-center space-x-2 justify-end">
-      <span className="text-gray-400 dark:text-[var(--text-tertiary)] text-xs select-none">Reveal:</span>
+    <div className="ov-secret-idle">
       <button
         onClick={handleReveal}
         disabled={loading}
-        className="p-1 text-brand-blue hover:bg-blue-50 rounded-sm transition-colors disabled:opacity-50 inline-flex items-center gap-1 text-xs font-medium"
-        title="Show current OTP"
+        className="ok-btn outlined sm"
+        data-tip="Show current OTP"
       >
-        <Timer className="h-4 w-4" /> OTP
+        <Timer className="ok-ico" /> <span>Show OTP</span>
       </button>
-      {error && <span className="text-xs text-brand-red ml-2">{error}</span>}
+      {error && <span className="ov-inline-error">{error}</span>}
     </div>
   );
 }
