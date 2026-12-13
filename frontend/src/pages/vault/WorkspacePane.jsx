@@ -16,8 +16,8 @@ import {
 
 /*
  * Workspace pane (plan Phase 8 §3): the selected entry, preview first.
- * Tabs: Overview (facts) · Access (reveal / request) · Activity (ADMIN, the
- * old Access History list inline). The foot holds the ONE filled action:
+ * Tabs: Access (reveal / request, opens first for every role, Phase 11e) ·
+ * Overview (facts) · Activity (ADMIN, the old Access History list inline). The foot holds the ONE filled action:
  * Reveal with live access, Request access without it, nothing otherwise.
  *
  * R14: the reveal/request logic is the pre-V2 Vault.jsx's, moved here
@@ -51,12 +51,12 @@ export default function WorkspacePane({
   onAdd,
   onToggleDash,
 }) {
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState("access");
   const [copied, setCopied] = useState(false);
   const isAdmin = user.role === "ADMIN";
 
   useEffect(() => {
-    setTab("overview");
+    setTab("access");
     setCopied(false);
   }, [selected?.id]);
 
@@ -121,8 +121,8 @@ export default function WorkspacePane({
   );
 
   const tabs = [
-    { value: "overview", label: "Overview", icon: "ui.view" },
     { value: "access", label: "Access", icon: "ui.key", count: selected.customFields?.length || undefined },
+    { value: "overview", label: "Overview", icon: "ui.view" },
     ...(isAdmin ? [{ value: "activity", label: "Activity", icon: "ui.activity" }] : []),
   ];
 

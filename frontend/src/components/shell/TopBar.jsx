@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { UserRound, MonitorCog, Accessibility, LogOut } from "lucide-react";
 import { useAuth } from "../../lib/authContext";
 import { useTheme } from "../../lib/themeContext";
-import { Avatar, Icon, Menu } from "../kit";
+import { orkaAuthLinks } from "../../lib/orkaAuthLinks";
+import { Avatar, Icon, Menu, usePop } from "../kit";
 import NotificationBell from "../NotificationBell";
 import { crumbsFor } from "./crumbs";
 
@@ -24,10 +25,13 @@ const ROLES = [
 const RANK = { USER: 0, MANAGER: 1, ADMIN: 2 };
 
 export default function TopBar({ crumbTail }) {
-  const { user, realUser, logout, realRole, viewAsRole, canPreview, setViewAsRole } = useAuth();
+  const { user, realUser, logout, signedOutPath, realRole, viewAsRole, canPreview, setViewAsRole, orkaAuth, portalUrl } =
+    useAuth();
+  const links = orkaAuth ? orkaAuthLinks(portalUrl) : null;
   const { theme, themeSetting, setThemeSetting, toggleTheme, a11y, toggleA11y } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  const pop = usePop();
   const [search, setSearch] = useState("");
 
   useEffect(() => {
@@ -41,8 +45,17 @@ export default function TopBar({ crumbTail }) {
   };
 
   const handleLogout = async () => {
-    await logout();
-    navigate("/login");
+    try {
+      await logout();
+      navigate(signedOutPath);
+    } catch (err) {
+      if (err.response?.data?.code === "orkaauth_signout_incomplete") {
+        pop(err.response.data.error, { kind: "failed" });
+        navigate(signedOutPath);
+        return;
+      }
+      pop("Couldn't sign you out. Check your connection and try again.", { kind: "failed" });
+    }
   };
 
   const crumbs = crumbsFor(location.pathname, crumbTail);
@@ -158,6 +171,18 @@ export default function TopBar({ crumbTail }) {
             items={[
               "-",
               { label: "Profile", icon: UserRound, onSelect: () => navigate("/profile") },
+              // OrkaAuth (Phase 11d): sign-in settings live in the portal. Same-tab
+              // links; hidden when the flag is off or the portal URL is missing.
+              ...(links
+                ? [
+                    "-",
+                    { heading: "OrkaAuth account" },
+                    { label: "Back to OrkaAuth", icon: "ui.grid", href: links.home, external: true },
+                    { label: "Change password", icon: "ui.key", href: links.password, external: true },
+                    { label: "Two-factor authentication", icon: "progress.shield", href: links.mfa, external: true },
+                    "-",
+                  ]
+                : []),
               {
                 label: "Match system theme",
                 icon: MonitorCog,

@@ -26,8 +26,34 @@ import {
   revokeKey,
   verifyStepUp,
 } from "../services/apiKeys";
+import { ORKAAUTH_ENABLED, STEP_UP_MAX_AGE_SECONDS } from "../config/orkaauth";
+import { hasFreshTotp } from "../services/orkaauthToken";
+import { writeAuditSafe } from "../services/audit";
 
 const router = Router();
+
+/**
+ * Step-up before creating or regenerating a key. Flag off: a fresh code
+ * from the admin's authenticator (verifyStepUp). OrkaAuth sign-in on
+ * (Phase 11b §5, GUIDE §8): the token's TOTP check must be at most 5
+ * minutes old, else 403 {error: "step_up"} and the frontend sends the admin
+ * through /api/auth/orkaauth/stepup.
+ */
+async function stepUp(req: AuthenticatedRequest, actor: KeyActor): Promise<void> {
+  if (!ORKAAUTH_ENABLED) {
+    await verifyStepUp(actor, req.body?.mfaCode, req);
+    return;
+  }
+  if (req.orkaauth && hasFreshTotp(req.orkaauth.claims, STEP_UP_MAX_AGE_SECONDS)) return;
+  await writeAuditSafe({
+    action: "API_KEY_STEPUP_FAILED",
+    userId: actor.id,
+    actorEmail: actor.email,
+    metadata: { reason: "STEP_UP_REQUIRED" },
+    req,
+  });
+  throw new ApiKeyError(403, "step_up", "STEP_UP_REQUIRED");
+}
 
 router.use(noStore);
 router.use(requireAuth);
@@ -83,7 +109,7 @@ router.get("/", async (req: AuthenticatedRequest, res: Response) => {
 router.post("/", validateCreate, ipBlockGuard, apiKeyStepUpLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const actor = actorOf(req);
-    await verifyStepUp(actor, req.body?.mfaCode, req);
+    await stepUp(req, actor);
     res.status(201).json(await createKey(actor, res.locals.name, res.locals.days, req));
   } catch (error) {
     sendError(res, error, "create");
@@ -99,7 +125,7 @@ router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const actor = actorOf(req);
-      await verifyStepUp(actor, req.body?.mfaCode, req);
+      await stepUp(req, actor);
       res.status(201).json(await regenerateKey(actor, asString(req.params.id)!, res.locals.days, req));
     } catch (error) {
       sendError(res, error, "regenerate");

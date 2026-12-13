@@ -45,7 +45,15 @@ export type ThrottleScope = "IP" | "MFA_USER";
 // them would let one office's normal traffic block its own shared IP
 // (e.g. right after an admin forced MFA reset, every remembered browser
 // tries its now-deleted device once).
-const IGNORED_REASONS = new Set(["INACTIVE", "SESSION_REVOKED", "DEVICE_NOT_REGISTERED", "DEVICE_DURING_RESET"]);
+// STEP_UP_REQUIRED (OrkaAuth sign-in, Phase 11b): no code was sent at all,
+// the OrkaAuth TOTP check is just older than 5 minutes. Not a guess.
+const IGNORED_REASONS = new Set([
+  "INACTIVE",
+  "SESSION_REVOKED",
+  "DEVICE_NOT_REGISTERED",
+  "DEVICE_DURING_RESET",
+  "STEP_UP_REQUIRED",
+]);
 
 export const AUTH_FAILURE_ACTIONS = new Set([
   "LOGIN_FAILED",

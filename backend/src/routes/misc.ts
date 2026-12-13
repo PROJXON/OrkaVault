@@ -23,6 +23,8 @@ import { cspReportLimiter } from "../middleware/rateLimit";
 import { writeAudit } from "../services/audit";
 import { isWorkspaceMonitoringConfigured } from "../services/googleWorkspace";
 import { EXTERNAL_API_ENABLED } from "../services/apiKeys";
+import { ORKAAUTH_ENABLED } from "../config/orkaauth";
+import { resolveOrkaAuthSession, sessionAlive } from "../services/orkaauthSession";
 
 const router = Router();
 
@@ -150,6 +152,30 @@ router.get(
 router.get(
   "/notifications/stream",
   async (req: Request, res: Response) => {
+    if (ORKAAUTH_ENABLED) {
+      // Same check requireAuth makes with OrkaAuth sign-in on (Phase 11b §4).
+      const session = await resolveOrkaAuthSession(req, res).catch(() => null);
+      if (!session || !session.ok) {
+        res.status(session?.status ?? 401).end();
+        return;
+      }
+      if (!session.user.active) {
+        res.status(401).end();
+        return;
+      }
+      if (await hasPendingAcceptances(session.user.id)) {
+        res.status(403).end();
+        return;
+      }
+      // A stream stays open for hours: re-confirm the OrkaAuth session every
+      // 15 s and close it once the session has ended (or can't be
+      // confirmed). The browser's reconnect then goes through the full
+      // check above, which refreshes or refuses.
+      const accessToken = session.accessToken;
+      openStream(req, res, session.user.id, async () => (await sessionAlive(accessToken)) === "alive");
+      return;
+    }
+
     const token = req.cookies?.accessToken as string | undefined;
     if (!token) {
       res.status(401).end();
@@ -180,25 +206,49 @@ router.get(
       return;
     }
 
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    res.write(": connected\n\n");
-
-    addClient(user.id, res);
-
-    // Keep intermediary proxies/load balancers from timing out an idle
-    // connection and silently dropping it.
-    const heartbeat = setInterval(() => res.write(": ping\n\n"), 30000);
-
-    req.on("close", () => {
-      clearInterval(heartbeat);
-      removeClient(user.id, res);
-    });
+    openStream(req, res, user.id);
   },
 );
+
+const STREAM_RECHECK_MS = 15000;
+
+function openStream(req: Request, res: Response, userId: string, stillValid?: () => Promise<boolean>) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+  res.write(": connected\n\n");
+
+  addClient(userId, res);
+
+  // Keep intermediary proxies/load balancers from timing out an idle
+  // connection and silently dropping it.
+  const heartbeat = setInterval(() => res.write(": ping\n\n"), 30000);
+
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    if (recheck) clearInterval(recheck);
+    removeClient(userId, res);
+  };
+
+  const recheck = stillValid
+    ? setInterval(() => {
+        stillValid()
+          .catch(() => false)
+          .then((valid) => {
+            if (valid || closed) return;
+            cleanup();
+            res.end();
+          });
+      }, STREAM_RECHECK_MS)
+    : null;
+
+  req.on("close", cleanup);
+}
 
 // PATCH /api/notifications/read-all — mark all as read
 // IMPORTANT: must be registered BEFORE /:id/read to avoid Express matching "read-all" as an :id

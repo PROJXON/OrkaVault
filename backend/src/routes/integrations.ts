@@ -22,6 +22,8 @@ import { clientIp } from "../utils/reqValue";
 import { requireAuth, hasCurrentMfa, AuthenticatedRequest } from "../middleware/auth";
 import { hasPendingAcceptances } from "../services/legalAcceptance";
 import { writeAuditSafe } from "../services/audit";
+import { ORKAAUTH_ENABLED } from "../config/orkaauth";
+import { handleOrkaAuthWebhook } from "../services/orkaauthWebhook";
 
 const router = Router();
 const gchatAuthClient = new OAuth2Client();
@@ -48,7 +50,9 @@ async function resolveActorByDiscordId(discordUserId: string): Promise<RequestAc
   if (!user.active) {
     return { error: "Your linked OrkaVault account is deactivated or pending approval." };
   }
-  if (!hasCurrentMfa(user) || (await hasPendingAcceptances(user.id))) {
+  // OrkaAuth sign-in on (Phase 11b §4): MFA lives in OrkaAuth, so there is
+  // no local MFA state to check; `active` (above) and the policy gate stay.
+  if ((!ORKAAUTH_ENABLED && !hasCurrentMfa(user)) || (await hasPendingAcceptances(user.id))) {
     return { error: "Sign in to OrkaVault on the web and finish account setup (updated policies, MFA) before approving from Discord." };
   }
   if (user.role !== "MANAGER" && user.role !== "ADMIN") {
@@ -178,6 +182,25 @@ router.post("/discord/interactions", async (req: Request, res: Response) => {
 });
 
 
+
+// ─── OrkaAuth webhook (Phase 11b §6) ───────────────────────────────────
+
+// POST /api/integrations/orkaauth/webhook — HMAC-signed by OrkaAuth
+// (services/orkaauthWebhook.ts). Raw body parser mounted in index.ts;
+// CSRF-exempt like the other inbound integrations. Registered only with
+// ORKAAUTH_ENABLED on: with it off the path doesn't exist.
+if (ORKAAUTH_ENABLED) {
+  router.post("/orkaauth/webhook", async (req: Request, res: Response) => {
+    try {
+      const reply = await handleOrkaAuthWebhook(req);
+      res.status(reply.status).json(reply.body);
+    } catch (error) {
+      console.error("[OrkaAuth webhook] processing failed:", error);
+      // Not 2xx: OrkaAuth retries.
+      res.status(500).json({ error: "processing_failed" });
+    }
+  });
+}
 
 // ─── Profile-initiated linking ─────────────────────────────────────────
 

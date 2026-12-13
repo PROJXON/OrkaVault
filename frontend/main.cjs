@@ -1,4 +1,5 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, dialog, session, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const isDev = process.env.NODE_ENV === 'development';
 
@@ -22,19 +23,88 @@ if (isDev) {
 const DEV_URL = 'http://localhost:3000';
 let mainWindow;
 
-// ── Navigation / window-open policy (NEW-FEAT §11.4) ───────────────────────
-// The CSP for the desktop build is a <meta> tag injected by `vite build`
-// (csp.config.js): file:// pages have no response headers for
-// session.webRequest.onHeadersReceived to attach one to.
+// ── Web-URL mode (Phase 11c) ───────────────────────────────────────────────
+// OrkaAuth's sign-in ends with a redirect to OrkaVault's web URL, which a
+// file:// page can't receive. A desktop build made with DESKTOP_WEB_URL
+// (vite.config.js writes dist/desktop.json) loads that https URL instead of
+// the bundled files, so sign-in runs exactly as in a browser: PKCE in the
+// backend, httpOnly cookies, no custom protocol another program could claim.
+// The window may only navigate to the app, the API and the OrkaAuth origins
+// listed at build time; anything else opens in the system browser.
+// Without desktop.json the bundled files load as before.
 
-/** Is this URL part of the app itself (built files or the Vite dev server)? */
+/** https origin, or http on localhost only (local rehearsal); else null. */
+function trustedOrigin(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:') return u.origin;
+    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) return u.origin;
+  } catch {
+    // unparseable
+  }
+  return null;
+}
+
+/**
+ * {webUrl, appOrigin, navOrigins:Set, csp} | null (bundled files).
+ * Throws on a config that exists but is unusable: never fall back silently.
+ */
+function readWebMode() {
+  let raw = null;
+  if (isDev) {
+    // `npm run electron:dev` with DESKTOP_WEB_URL set rehearses this mode.
+    if (process.env.DESKTOP_WEB_URL) {
+      raw = { webUrl: process.env.DESKTOP_WEB_URL, navOrigins: (process.env.DESKTOP_NAV_ORIGINS || '').split(',') };
+    }
+  } else {
+    const file = path.join(__dirname, 'dist/desktop.json');
+    if (fs.existsSync(file)) raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  }
+  if (!raw) return null;
+
+  const appOrigin = trustedOrigin(raw.webUrl);
+  if (!appOrigin) throw new Error('desktop.json webUrl must be an https URL.');
+  const navOrigins = new Set();
+  for (const entry of Array.isArray(raw.navOrigins) ? raw.navOrigins : []) {
+    if (!String(entry).trim()) continue;
+    const origin = trustedOrigin(String(entry).trim());
+    if (!origin) throw new Error(`desktop.json navOrigins entry is not an https origin: ${entry}`);
+    navOrigins.add(origin);
+  }
+  return { webUrl: raw.webUrl, appOrigin, navOrigins, csp: typeof raw.csp === 'string' ? raw.csp : null };
+}
+
+let webMode = null;
+
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+// ── Navigation / window-open policy (NEW-FEAT §11.4) ───────────────────────
+// Bundled files: the CSP is a <meta> tag injected by `vite build`
+// (csp.config.js): file:// pages have no response headers to attach one to.
+// Web-URL mode: the same policy is attached as an enforced header to every
+// page from the app origin (applyWebModeSession), whatever the host sends.
+
+/** Is this URL part of the app itself (web URL, built files or the Vite dev server)? */
 function isAppUrl(url) {
+  if (webMode) return originOf(url) === webMode.appOrigin;
   try {
     const u = new URL(url);
     return isDev ? u.origin === new URL(DEV_URL).origin : u.protocol === 'file:';
   } catch {
     return false;
   }
+}
+
+/** May the main window itself go here? The app, or a listed sign-in origin. */
+function isNavAllowed(url) {
+  if (isAppUrl(url)) return true;
+  return Boolean(webMode && trustedOrigin(url) && webMode.navOrigins.has(originOf(url)));
 }
 
 // Google Identity Services opens its sign-in popup on accounts.google.com.
@@ -83,10 +153,53 @@ function hardenWindow(win) {
   });
 
   win.webContents.on('will-navigate', (event, url) => {
-    if (isAppUrl(url)) return;
+    if (isNavAllowed(url)) return;
     event.preventDefault();
     openExternallyIfSafe(url);
   });
+
+  // Server redirects (the sign-in chain: API → OrkaAuth → API → app) don't
+  // fire will-navigate. One that leaves the listed origins is stopped.
+  win.webContents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+    const target = event.url ?? url;
+    const mainFrame = event.isMainFrame ?? isMainFrame;
+    if (!mainFrame || isNavAllowed(target)) return;
+    event.preventDefault();
+    console.error('[Electron] Blocked a redirect to an origin not listed for this build.');
+  });
+
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+}
+
+// Permissions: only what OrkaVault uses (desktop notifications, copying a
+// secret), and only for the app's own pages. The OrkaAuth pages and any
+// other origin get nothing (Electron grants everything by default).
+const APP_PERMISSIONS = new Set(['notifications', 'clipboard-sanitized-write']);
+
+function hardenSession(ses) {
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(APP_PERMISSIONS.has(permission) && isAppUrl(details.requestingUrl || ''));
+  });
+  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
+    APP_PERMISSIONS.has(permission) && isAppUrl(requestingOrigin || ''),
+  );
+
+  // Web-URL mode: enforce the desktop CSP on the app's pages (the web host
+  // may only send it report-only). Dev keeps none: Vite HMR needs inline.
+  if (webMode && webMode.csp && !isDev) {
+    ses.webRequest.onHeadersReceived({ urls: [`${webMode.appOrigin}/*`] }, (details, callback) => {
+      if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') {
+        callback({});
+        return;
+      }
+      const headers = { ...details.responseHeaders };
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'content-security-policy') delete headers[name];
+      }
+      headers['Content-Security-Policy'] = [webMode.csp];
+      callback({ responseHeaders: headers });
+    });
+  }
 }
 
 /**
@@ -95,6 +208,11 @@ function hardenWindow(win) {
  */
 async function loadRenderer() {
   if (!mainWindow) return;
+
+  if (webMode) {
+    await mainWindow.loadURL(webMode.webUrl);
+    return;
+  }
 
   if (!isDev) {
     // Production: load the built bundle
@@ -133,7 +251,8 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      webSecurity: !isDev,
+      // Off only for the plain Vite dev server; never for a loaded web URL.
+      webSecurity: !isDev || Boolean(webMode),
       backgroundThrottling: true,
       preload: path.resolve(__dirname, 'preload.cjs'),
     },
@@ -161,9 +280,23 @@ function createWindow() {
 
 // ── App Lifecycle ──────────────────────────────────────────────────────────
 
+/** Read the build's mode and lock the session down, then open the window. */
+function start() {
+  try {
+    webMode = readWebMode();
+  } catch (error) {
+    // A broken web-mode config must not fall back to another mode.
+    dialog.showErrorBox('OrkaVault Desktop', `This build is misconfigured and can't start.\n\n${error.message}`);
+    app.quit();
+    return;
+  }
+  hardenSession(session.defaultSession);
+  createWindow();
+}
+
 if (isDev) {
   // Development: just create the window
-  app.whenReady().then(createWindow);
+  app.whenReady().then(start);
 } else {
   // Production: enforce single instance
   const gotTheLock = app.requestSingleInstanceLock();
@@ -177,7 +310,7 @@ if (isDev) {
       }
     });
 
-    app.whenReady().then(createWindow);
+    app.whenReady().then(start);
   }
 }
 

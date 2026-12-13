@@ -14,8 +14,36 @@ import { writeAudit, writeAuditSafe, auditRows } from "../services/audit";
 import { checkTotp, TOTP_ERRORS } from "../services/mfaGuard";
 import { apiKeyStepUpLimiter } from "../middleware/rateLimit";
 import { ipBlockGuard } from "../services/authThrottle";
+import { ORKAAUTH_ENABLED, absentWhenOrkaAuth, orkaAuthConfig } from "../config/orkaauth";
+import {
+  CLEARANCE_LEVELS,
+  OrkaAuthRoleError,
+  setClearanceViaOrkaAuth,
+  setInternationalViaOrkaAuth,
+  setRoleViaOrkaAuth,
+} from "../services/orkaauthRoles";
+import { SignupError, approveSignup, countSignups, declineSignup, listSignups } from "../services/orkaauthSignups";
 
 const router = Router();
+
+// OrkaAuth sign-in on (Phase 11b §5): status is OrkaAuth's. Deactivation
+// there ends every session and its webhook revokes grants here.
+function refuseLocalDeactivation(res: Response) {
+  res.status(409).json({
+    error: "Accounts are disabled in the OrkaAuth portal. Disabling there signs the person out and revokes their grants here.",
+    code: "orkaauth_managed",
+    portalUrl: orkaAuthConfig().portalUrl,
+  });
+}
+
+function sendRoleError(res: Response, error: unknown, label: string) {
+  if (error instanceof OrkaAuthRoleError) {
+    res.status(error.status).json({ error: error.message, ...(error.reason && { reason: error.reason }) });
+    return;
+  }
+  console.error(`[Users] ${label} via OrkaAuth failed:`, error);
+  res.status(500).json({ error: "The change could not be saved." });
+}
 
 // The acting admin, for writeAudit()/auditRows().
 const actor = (req: AuthenticatedRequest) => ({
@@ -55,6 +83,15 @@ router.get(
   requireAuth,
   requireRole("ADMIN"),
   async (_req: AuthenticatedRequest, res: Response) => {
+    if (ORKAAUTH_ENABLED) {
+      // Sign-ups now wait in OrkaAuth (§7); 0 until the key is configured.
+      try {
+        res.json({ count: await countSignups() });
+      } catch (error) {
+        res.status(error instanceof SignupError ? error.status : 500).json({ error: "Failed to count pending sign-ups." });
+      }
+      return;
+    }
     try {
       const count = await prisma.user.count({ where: { active: false, revoked: false } });
       res.json({ count });
@@ -63,6 +100,84 @@ router.get(
     }
   },
 );
+
+// ─── Self-sign-up approvals through OrkaAuth (Phase 11b §7) ─────────────
+// Registered only with the flag on: with it off these paths don't exist.
+if (ORKAAUTH_ENABLED) {
+  const sendSignupError = (res: Response, error: unknown) => {
+    if (error instanceof SignupError) {
+      res.status(error.status).json({ error: error.message, ...(error.code && { code: error.code }) });
+      return;
+    }
+    console.error("[Signups]", error);
+    res.status(500).json({ error: "Something went wrong with sign-up approvals." });
+  };
+
+  // GET /api/users/signups — pending self-sign-ups, oldest first [ADMIN]
+  router.get("/signups", requireAuth, requireRole("ADMIN"), async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      res.json(await listSignups());
+    } catch (error) {
+      sendSignupError(res, error);
+    }
+  });
+
+  // POST /api/users/signups/:id/approve — grants no roles [ADMIN]
+  router.post(
+    "/signups/:id/approve",
+    requireAuth,
+    requireRole("ADMIN"),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const pending = await listSignups();
+        const signup = pending.configured ? pending.items.find((s) => s.id === asString(req.params.id)) : undefined;
+        const result = await approveSignup(asString(req.params.id), req.user!.id);
+        // Safe: OrkaAuth already applied it, so a failed audit write must
+        // not report the approval as failed.
+        await writeAuditSafe({
+          action: "SIGNUP_APPROVED",
+          ...actor(req),
+          metadata: { signupId: result.id, ...(signup && { targetEmail: signup.email }) },
+        });
+        res.json({ ...result, message: "Approved. Grant their OrkaVault role next." });
+      } catch (error) {
+        sendSignupError(res, error);
+      }
+    },
+  );
+
+  // POST /api/users/signups/:id/decline  { reason? } [ADMIN]
+  router.post(
+    "/signups/:id/decline",
+    requireAuth,
+    requireRole("ADMIN"),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const rawReason = req.body?.reason;
+      if (rawReason !== undefined && rawReason !== null && typeof rawReason !== "string") {
+        res.status(400).json({ error: "reason must be text." });
+        return;
+      }
+      const reason = (rawReason ?? "").trim().slice(0, 500) || undefined;
+      try {
+        const pending = await listSignups();
+        const signup = pending.configured ? pending.items.find((s) => s.id === asString(req.params.id)) : undefined;
+        const result = await declineSignup(asString(req.params.id), req.user!.id, reason);
+        await writeAuditSafe({
+          action: "SIGNUP_DECLINED",
+          ...actor(req),
+          metadata: { signupId: result.id, ...(signup && { targetEmail: signup.email }), ...(reason && { reason }) },
+        });
+        res.json({ ...result, message: "Sign-up declined." });
+      } catch (error) {
+        sendSignupError(res, error);
+      }
+    },
+  );
+}
+
+// OrkaAuth sign-in on: MFA is OrkaAuth's, so the forced MFA reset and its
+// status are absent (§5).
+router.use("/mfa", absentWhenOrkaAuth);
 
 // GET /api/users/mfa/reset-status — how many users still have to enroll a
 // new MFA secret after a forced reset [ADMIN]
@@ -239,6 +354,35 @@ router.patch(
       res.status(400).json({ error: "Invalid role." });
       return;
     }
+    if (ORKAAUTH_ENABLED) {
+      // Through OrkaAuth's admin API with this admin's token (§5). Admin
+      // roles are portal-only, so an admin's role can't be changed here.
+      try {
+        const targetId = asString(req.params.id)!;
+        const before = await prisma.user.findUnique({ where: { id: targetId }, select: { role: true, email: true } });
+        if (!before) {
+          res.status(404).json({ error: "User not found." });
+          return;
+        }
+        if (before.role === "ADMIN") {
+          res.status(403).json({ error: "Admin roles are managed in the OrkaAuth portal." });
+          return;
+        }
+        await setRoleViaOrkaAuth(req, targetId, role);
+        if (before.role !== role) {
+          await writeAuditSafe({
+            action: "USER_ROLE_CHANGED",
+            ...actor(req),
+            metadata: { targetUserId: targetId, targetEmail: before.email, from: before.role, to: role, via: "orkaauth" },
+          });
+        }
+        const user = await prisma.user.findUnique({ where: { id: targetId } });
+        res.json({ message: "Role updated.", user: user && safeUser(user) });
+      } catch (error) {
+        sendRoleError(res, error, "Role change");
+      }
+      return;
+    }
     try {
       const before = await prisma.user.findUnique({
         where: { id: asString(req.params.id) },
@@ -318,6 +462,10 @@ router.delete(
       res.status(403).json({ error: "You cannot deactivate yourself." });
       return;
     }
+    if (ORKAAUTH_ENABLED) {
+      refuseLocalDeactivation(res);
+      return;
+    }
     try {
       const targetId = asString(req.params.id);
       await prisma.$transaction(async (tx) => {
@@ -362,6 +510,10 @@ router.post(
     }
     if (userIds.includes(req.user!.id)) {
       res.status(403).json({ error: "You cannot deactivate yourself." });
+      return;
+    }
+    if (ORKAAUTH_ENABLED) {
+      refuseLocalDeactivation(res);
       return;
     }
     try {
@@ -424,15 +576,62 @@ router.patch(
   async (req: AuthenticatedRequest, res: Response) => {
     const { department, startDate, clearanceLevel, managedCollectionIds } = req.body;
     console.log("PROFILE UPDATE BODY:", req.body);
+    // OrkaAuth sign-in on (§5): clearance and international access are
+    // OrkaVault groups, changed through OrkaAuth's admin API; the department
+    // is an Org- group (OrkaHR / portal), which an app token can't change.
+    // startDate and managed collections stay local.
+    const viaOrkaAuth: string[] = [];
+    if (ORKAAUTH_ENABLED) {
+      const targetId = asString(req.params.id)!;
+      const { internationalAccess } = req.body;
+      const current = await prisma.user.findUnique({
+        where: { id: targetId },
+        select: { department: true, clearanceLevel: true, internationalAccess: true },
+      });
+      if (!current) {
+        res.status(404).json({ error: "User not found." });
+        return;
+      }
+      if (department !== undefined && department !== current.department) {
+        res.status(409).json({
+          error: "Departments come from OrkaAuth (OrkaHR). Change it there; OrkaVault picks it up at the person's next sign-in.",
+          code: "orkaauth_managed",
+        });
+        return;
+      }
+      const wantedClearance: string | null | undefined =
+        clearanceLevel === undefined ? undefined : clearanceLevel || null;
+      if (wantedClearance && !CLEARANCE_LEVELS.includes(wantedClearance)) {
+        res.status(400).json({ error: "Unknown clearance level." });
+        return;
+      }
+      if (internationalAccess !== undefined && typeof internationalAccess !== "boolean") {
+        res.status(400).json({ error: "internationalAccess must be true or false." });
+        return;
+      }
+      try {
+        if (wantedClearance !== undefined && wantedClearance !== current.clearanceLevel) {
+          await setClearanceViaOrkaAuth(req, targetId, wantedClearance);
+          viaOrkaAuth.push("clearanceLevel");
+        }
+        if (internationalAccess !== undefined && internationalAccess !== current.internationalAccess) {
+          await setInternationalViaOrkaAuth(req, targetId, internationalAccess);
+          viaOrkaAuth.push("internationalAccess");
+        }
+      } catch (error) {
+        sendRoleError(res, error, "Profile change");
+        return;
+      }
+    }
     try {
       const updated = await prisma.user.update({
         where: { id: asString(req.params.id) },
         data: {
-          ...(department !== undefined && { department }),
+          ...(department !== undefined && !ORKAAUTH_ENABLED && { department }),
           ...(startDate !== undefined && {
             startDate: startDate ? new Date(startDate) : undefined,
           }),
-          ...(clearanceLevel !== undefined && { clearanceLevel: clearanceLevel ?? null }),
+          ...(clearanceLevel !== undefined && !ORKAAUTH_ENABLED && { clearanceLevel: clearanceLevel ?? null }),
           ...(managedCollectionIds !== undefined && {
             managedCollections: {
               set: managedCollectionIds.map((id: string) => ({ id }))
@@ -442,9 +641,16 @@ router.patch(
         include: { managedCollections: true },
       });
       // Field names only, never values.
-      const fields = Object.entries({ department, startDate, clearanceLevel, managedCollectionIds })
-        .filter(([, v]) => v !== undefined)
-        .map(([k]) => k);
+      const fields = ORKAAUTH_ENABLED
+        ? [
+            ...viaOrkaAuth,
+            ...Object.entries({ startDate, managedCollectionIds })
+              .filter(([, v]) => v !== undefined)
+              .map(([k]) => k),
+          ]
+        : Object.entries({ department, startDate, clearanceLevel, managedCollectionIds })
+            .filter(([, v]) => v !== undefined)
+            .map(([k]) => k);
       if (fields.length > 0) {
         await writeAudit({
           action: "USER_PROFILE_UPDATED",

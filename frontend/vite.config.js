@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
@@ -52,8 +52,63 @@ function cspPlugin() {
   };
 }
 
+// Desktop web-URL mode (Phase 11c; see main.cjs "Web-URL mode"). A desktop
+// build (ELECTRON=true) with DESKTOP_WEB_URL set writes dist/desktop.json:
+// the URL the shell loads, the origins its window may navigate to (the API
+// from VITE_API_URL plus DESKTOP_NAV_ORIGINS: OrkaAuth's issuer and portal),
+// and the CSP it enforces on the app's pages. Without DESKTOP_WEB_URL the
+// shell loads the bundled files as before. Bad values fail the build.
+function desktopModePlugin() {
+  let config;
+  return {
+    name: "orka-desktop-mode",
+    apply: "build",
+    configResolved(resolved) {
+      config = resolved;
+    },
+    closeBundle() {
+      if (!isElectron) return;
+      const env = { ...loadEnv(config.mode, config.root, "DESKTOP_"), ...process.env };
+      const webUrl = (env.DESKTOP_WEB_URL || "").trim();
+      if (!webUrl) return;
+
+      const httpsOrigin = (value, name) => {
+        let u;
+        try {
+          u = new URL(value);
+        } catch {
+          throw new Error(`[orka-desktop] ${name} is not a URL: ${value}`);
+        }
+        const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+        if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) {
+          throw new Error(`[orka-desktop] ${name} must use https: ${value}`);
+        }
+        return u.origin;
+      };
+
+      httpsOrigin(webUrl, "DESKTOP_WEB_URL");
+      const apiOrigin = apiOriginFrom(config.env.VITE_API_URL);
+      const navOrigins = [
+        httpsOrigin(apiOrigin, "VITE_API_URL"),
+        ...(env.DESKTOP_NAV_ORIGINS || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => httpsOrigin(s, "DESKTOP_NAV_ORIGINS")),
+      ];
+      const desktop = {
+        webUrl,
+        navOrigins: [...new Set(navOrigins)],
+        csp: buildCsp({ apiOrigin }),
+      };
+      fs.writeFileSync(path.resolve(config.root, config.build.outDir, "desktop.json"), `${JSON.stringify(desktop, null, 2)}\n`);
+      config.logger.info(`[orka-desktop] web-URL mode: ${webUrl} (navigation: ${desktop.navOrigins.join(", ")})`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), cspPlugin()],
+  plugins: [react(), cspPlugin(), desktopModePlugin()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

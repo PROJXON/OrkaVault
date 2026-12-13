@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { format } from "date-fns";
 import api, { API_BASE_URL } from "../../lib/api";
+import { useAuth } from "../../lib/authContext";
 import { Btn, Check, Confirm, Empty, ErrorState, Field, Head, Icon, IconBtn, Popout, Skeleton, Table, Tag } from "../kit";
 
 // Settings → Integrations (Phase 4c §4b; restyled on the kit in Phase 10,
@@ -54,6 +55,10 @@ function KeyDialog({ target, onClose }) {
   const [expiry, setExpiry] = useState("90");
   const [keepPeriod, setKeepPeriod] = useState(true);
   const [mfaCode, setMfaCode] = useState("");
+  // OrkaAuth (Phase 11c): no code field. The server wants a TOTP check at
+  // OrkaAuth within 5 minutes, else 403 step_up and lib/api.js sends the
+  // browser to the portal for one (the user then repeats the action).
+  const { orkaAuth } = useAuth();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [key, setKey] = useState(null); // plaintext, reveal step only
@@ -79,13 +84,14 @@ function KeyDialog({ target, onClose }) {
     setError("");
     setSubmitting(true);
     const expiresInDays = expiry === "never" ? null : Number(expiry);
+    const code = orkaAuth ? {} : { mfaCode };
     try {
       const { data } = isRegen
         ? await api.post(`/api-keys/${target.id}/regenerate`, {
-            mfaCode,
+            ...code,
             ...(!keepPeriod && { expiresInDays }),
           })
-        : await api.post("/api-keys", { name, expiresInDays, mfaCode });
+        : await api.post("/api-keys", { name, expiresInDays, ...code });
       setKey(data.key);
     } catch (err) {
       setError(errorText(err));
@@ -146,7 +152,7 @@ function KeyDialog({ target, onClose }) {
       action={isRegen ? "Regenerate" : "Generate"}
       actionIcon={isRegen ? "ui.sync" : "ui.key"}
       actionLoading={submitting}
-      actionDisabled={mfaCode.length !== 6 || (!isRegen && !name.trim())}
+      actionDisabled={(!orkaAuth && mfaCode.length !== 6) || (!isRegen && !name.trim())}
       onSubmit={submit}
       foot={error ? <span className="ov-inline-error" role="alert">{error}</span> : null}
     >
@@ -187,20 +193,27 @@ function KeyDialog({ target, onClose }) {
           />
         )}
 
-        <Field
-          label="Authenticator code"
-          icon="ui.lock"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          required
-          pattern="\d{6}"
-          maxLength={6}
-          placeholder="6-digit code"
-          inputClassName="ov-mono ov-otp-input"
-          hint="Required to create a long-lived credential."
-          value={mfaCode}
-          onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
-        />
+        {orkaAuth ? (
+          <p className="ov-muted-note">
+            A long-lived credential needs a recent authenticator check. If you haven't entered a code in OrkaAuth in the
+            last 5 minutes, you'll be taken there for one, then back here to {isRegen ? "regenerate" : "generate"} again.
+          </p>
+        ) : (
+          <Field
+            label="Authenticator code"
+            icon="ui.lock"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            pattern="\d{6}"
+            maxLength={6}
+            placeholder="6-digit code"
+            inputClassName="ov-mono ov-otp-input"
+            hint="Required to create a long-lived credential."
+            value={mfaCode}
+            onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
+          />
+        )}
       </div>
     </Popout>
   );

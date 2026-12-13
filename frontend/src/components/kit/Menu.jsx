@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { ExternalLink } from "lucide-react";
 import Icon from "./Icon";
 
 /*
@@ -17,6 +18,10 @@ import Icon from "./Icon";
  * header: optional node above the items (e.g. the profile menu's name/email).
  * An item with `checked: true|false` is a menuitemcheckbox and shows a check
  * on the right while on (Phase 7: Match system theme, Accessibility mode).
+ * An item with `href` is a real link (<a role="menuitem">), so middle-click,
+ * "copy link" and screen readers treat it as one; `external: true` adds a
+ * trailing leave-the-app icon. `{ heading: "Text" }` is a non-focusable group
+ * label (Phase 11d: the OrkaAuth account group).
  */
 const ITEM_SEL = '[role="menuitem"]:not([disabled]),[role="menuitemcheckbox"]:not([disabled])';
 
@@ -97,6 +102,28 @@ export default function Menu({ trigger, items, align = "right", label, header, c
           {header}
           {items.map((it, i) => {
             if (it === "-") return <hr key={`sep-${i}`} />;
+            if (it.heading)
+              return (
+                <div key={`h-${it.heading}`} className="ov-menu-heading" role="presentation">
+                  {it.heading}
+                </div>
+              );
+            if (it.href)
+              return (
+                <a
+                  key={it.label}
+                  href={it.href}
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => setOpen(false)}
+                >
+                  {it.icon && <Icon name={it.icon} />}
+                  {it.label}
+                  {it.external && (
+                    <Icon name={ExternalLink} size={14} style={{ marginLeft: "auto", color: "var(--text-secondary)" }} />
+                  )}
+                </a>
+              );
             const checkable = typeof it.checked === "boolean";
             return (
               <button

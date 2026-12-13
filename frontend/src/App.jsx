@@ -12,6 +12,8 @@ import ConsentBanner from "./components/ConsentBanner";
 import SystemUseNotice from "./components/SystemUseNotice";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import SignedOut from "./pages/SignedOut";
+import NoAccess from "./pages/NoAccess";
 import LegalPage from "./pages/legal/LegalPage";
 import { LegalVersionList, LegalVersionView } from "./pages/legal/LegalVersions";
 import DashboardLayout from "./components/DashboardLayout";
@@ -52,7 +54,8 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
         Loading...
       </div>
     );
-  if (!user) return <Navigate to="/login" />;
+  // `from`: OrkaAuth sign-in (Phase 11c) returns the user here afterwards.
+  if (!user) return <Navigate to="/login" state={{ from: `${location.pathname}${location.search}` }} />;
 
   // Policy gate (NEW-FEAT §3.2, Phase 4b): Terms / Privacy / System Use
   // Notice that are new to the user or re-published with re-acceptance.
@@ -74,11 +77,29 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
   return children;
 };
 
+// Local-sign-in-only screens (Register): with OrkaAuth on (Phase 11c) the
+// backend route is gone and accounts come from OrkaAuth, so send to /login.
+const ClassicSignInOnly = ({ children }) => {
+  const { loading, orkaAuth } = useAuth();
+  if (loading) return null;
+  return orkaAuth ? <Navigate to="/login" replace /> : children;
+};
+
 const AppRoutes = () => {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
+      <Route
+        path="/register"
+        element={
+          <ClassicSignInOnly>
+            <Register />
+          </ClassicSignInOnly>
+        }
+      />
+      {/* OrkaAuth landing pages (Phase 11c): the backend redirects here. */}
+      <Route path="/signed-out" element={<SignedOut />} />
+      <Route path="/no-access" element={<NoAccess />} />
       <Route path="/legal/:page" element={<LegalPage />} />
       <Route path="/legal/:page/versions" element={<LegalVersionList />} />
       <Route path="/legal/:page/versions/:version" element={<LegalVersionView />} />

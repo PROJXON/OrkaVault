@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import api from "./api";
+import api, { orkaAuthUrl, setOrkaAuthMode } from "./api";
 
 const AuthContext = createContext(null);
 
@@ -8,6 +8,8 @@ const ROLE_RANK = { USER: 0, MANAGER: 1, ADMIN: 2 };
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  // Sign-in mode (Phase 11c), from GET /auth/mode: {orkaauth, portalUrl?}.
+  const [mode, setMode] = useState({ orkaauth: false, portalUrl: null });
   const [viewAsRole, setViewAsRoleState] = useState(() => {
     try {
       return sessionStorage.getItem("viewAsRole") || null;
@@ -48,7 +50,28 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem("accessToken");
       localStorage.removeItem("refreshToken");
     } catch {}
-    fetchUser();
+    (async () => {
+      let next = { orkaauth: false, portalUrl: null };
+      try {
+        const { data } = await api.get("/auth/mode");
+        if (data?.orkaauth) {
+          next = { orkaauth: true, portalUrl: typeof data.portalUrl === "string" ? data.portalUrl : null };
+          // Back from the portal's step-up (GUIDE §8 step 4): restart the
+          // sign-in at once; the backend takes `next` from its cookie.
+          if (data.stepUpPending) {
+            setOrkaAuthMode(true);
+            window.location.assign(orkaAuthUrl("login"));
+            return;
+          }
+        }
+      } catch {
+        // Unknown mode: show the classic screens. A flag-on backend refuses
+        // their calls, so nothing is weakened.
+      }
+      setOrkaAuthMode(next.orkaauth);
+      setMode(next);
+      fetchUser();
+    })();
   }, []);
 
   const login = async (email, password) => {
@@ -107,12 +130,24 @@ export const AuthProvider = ({ children }) => {
     return data;
   };
 
+  // Throws when the server didn't confirm: its cookies are then still set,
+  // so showing "signed out" would be a lie (the next visit walks back in).
+  // With OrkaAuth, a 502 `orkaauth_signout_incomplete` means OrkaVault's
+  // cookies are gone but OrkaAuth couldn't end the other sessions: signed
+  // out here, still thrown so the caller shows the warning.
   const logout = async () => {
     try {
       await api.post("/auth/logout");
-    } catch (e) {}
+    } catch (err) {
+      if (err.response?.data?.code === "orkaauth_signout_incomplete") setUser(null);
+      throw err;
+    }
     setUser(null);
   };
+
+  // Where sign-out lands. With OrkaAuth it is the signed-out page, never
+  // /login, which would sign the user straight back in (GUIDE §9).
+  const signedOutPath = mode.orkaauth ? "/signed-out" : "/login";
 
   const realRole = user?.role || null;
   const canPreview = realRole === "ADMIN" || realRole === "MANAGER";
@@ -134,6 +169,9 @@ export const AuthProvider = ({ children }) => {
         login,
         register,
         logout,
+        signedOutPath,
+        orkaAuth: mode.orkaauth,
+        portalUrl: mode.portalUrl,
         fetchUser,
         refreshUser,
         continueWithGoogle,

@@ -69,7 +69,7 @@ function PolicyCard({ pending, checked, onChange, disabled }) {
 }
 
 export default function SystemUseNotice({ pending }) {
-  const { refreshUser, logout } = useAuth();
+  const { refreshUser, logout, signedOutPath } = useAuth();
   const { refreshContent } = useContentState();
   const intro = useContent("POLICY_UPDATED_BANNER");
   const navigate = useNavigate();
@@ -108,8 +108,16 @@ export default function SystemUseNotice({ pending }) {
   };
 
   const handleSignOut = async () => {
-    await logout();
-    navigate("/login", { replace: true });
+    try {
+      await logout();
+      navigate(signedOutPath, { replace: true });
+    } catch (err) {
+      if (err.response?.data?.code === "orkaauth_signout_incomplete") {
+        navigate(signedOutPath, { replace: true });
+        return;
+      }
+      setError("Couldn't sign you out. Check your connection and try again.");
+    }
   };
 
   // A full-page card, not a Popout: there is no X, Escape or scrim way out

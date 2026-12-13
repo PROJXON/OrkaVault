@@ -111,6 +111,48 @@ export const AUDIT_ACTIONS = {
     description: "A user removed a registered MFA device.",
     metadata: { deviceId: "the removed device's id" },
   },
+  ORKAAUTH_SIGNIN_SUCCESS: {
+    category: "Authentication",
+    description: "A user signed in through OrkaAuth (single sign-on).",
+    metadata: {
+      sessionId: "the OrkaAuth session id from the token",
+      created: "true when this sign-in created the OrkaVault user",
+    },
+  },
+  ORKAAUTH_SIGNIN_REFUSED: {
+    category: "Authentication",
+    description: "An OrkaAuth sign-in was refused. userId is set when the account is known.",
+    metadata: {
+      reason:
+        "NO_ACCESS (no OrkaVault role) | STALE_STATE (sign-in link expired or reused) | NOT_COMPLETED | TOKEN_ENDPOINT | BAD_TOKEN | EMAIL_IN_USE | INACTIVE",
+      sessionId: "when a token was verified",
+    },
+  },
+  ORKAAUTH_SIGNOUT: {
+    category: "Authentication",
+    description:
+      "A user signed out of OrkaVault (OrkaAuth sign-in). This also ends their OrkaAuth portal session and every other app's session.",
+    metadata: {
+      sessionId: "when the session was still valid",
+      everywhere: "true when OrkaAuth confirmed every session ended; false when it couldn't be reached",
+    },
+  },
+  ORKAAUTH_WEBHOOK_APPLIED: {
+    category: "Authentication",
+    description: "OrkaAuth told OrkaVault to end a user's sessions (disabled, signed out everywhere, role revoked, offboarded).",
+    metadata: {
+      type: "user.disabled | user.signed_out_everywhere | role.revoked | user.offboarded",
+      deliveryId: "OrkaAuth's delivery id",
+      targetUserId: "the user whose sessions ended",
+      targetEmail: "",
+      grantsRevoked: "user.offboarded only: number of access grants revoked",
+    },
+  },
+  ORKAAUTH_WEBHOOK_REJECTED: {
+    category: "Authentication",
+    description: "A call to the OrkaAuth webhook endpoint failed its signature, timestamp or body check.",
+    metadata: { reason: "id | timestamp | signature | body" },
+  },
   PASSWORD_CHANGED: { category: "Authentication", description: "A user changed their own sign-in password." },
   PASSWORD_CHANGE_FAILED: {
     category: "Authentication",
@@ -136,7 +178,7 @@ export const AUDIT_ACTIONS = {
   USER_ROLE_CHANGED: {
     category: "Users",
     description: "A user's role was changed.",
-    metadata: { targetUserId: "", targetEmail: "", from: "previous role", to: "new role" },
+    metadata: { targetUserId: "", targetEmail: "", from: "previous role", to: "new role", via: "orkaauth when the change was made through OrkaAuth" },
   },
   USER_END_DATE_CHANGED: {
     category: "Users",
@@ -160,6 +202,21 @@ export const AUDIT_ACTIONS = {
   USER_GAP_EXTENDED: {
     category: "Users",
     description: "A user's access gap period was extended.",
+  },
+  ORKAAUTH_ROLE_CHANGE_REFUSED: {
+    category: "Users",
+    description: "OrkaAuth refused a role, clearance or international-access change an admin made in OrkaVault.",
+    metadata: { targetUserId: "", group: "the OrkaVault group", action: "grant | revoke", status: "OrkaAuth's HTTP status", reason: "OrkaAuth's reason, when given" },
+  },
+  SIGNUP_APPROVED: {
+    category: "Users",
+    description: "An admin approved a self-sign-up waiting in OrkaAuth. Approval grants no roles.",
+    metadata: { signupId: "OrkaAuth's sign-up id", targetEmail: "" },
+  },
+  SIGNUP_DECLINED: {
+    category: "Users",
+    description: "An admin declined a self-sign-up waiting in OrkaAuth.",
+    metadata: { signupId: "OrkaAuth's sign-up id", targetEmail: "", reason: "the admin's stated reason (free text, optional)" },
   },
   DISCORD_LINKED: {
     category: "Users",
@@ -230,7 +287,10 @@ export const AUDIT_ACTIONS = {
   API_KEY_STEPUP_FAILED: {
     category: "API keys",
     description: "Creating or regenerating an API key failed the authenticator-code check.",
-    metadata: { reason: "BAD_CODE | REPLAY | MFA_NOT_ENABLED" },
+    metadata: {
+      reason:
+        "BAD_CODE | REPLAY | MFA_NOT_ENABLED | STEP_UP_REQUIRED (OrkaAuth sign-in: the last authenticator check is older than 5 minutes)",
+    },
   },
 
   // ─── External API ──────────────────────────────────────────────────────

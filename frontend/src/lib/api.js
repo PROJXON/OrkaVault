@@ -11,6 +11,41 @@ const api = axios.create({
   withCredentials: true,
 });
 
+// ── Sign-in mode (Phase 11c) ───────────────────────────────────────────────
+// GET /auth/mode (read once by authContext) says whether OrkaAuth runs the
+// sign-in. Held here so the interceptor below can follow it. Default off:
+// the backend is the gate either way (a flag-on backend 404s the old routes).
+let orkaAuthOn = false;
+export const setOrkaAuthMode = (on) => {
+  orkaAuthOn = Boolean(on);
+};
+export const isOrkaAuthMode = () => orkaAuthOn;
+
+/** Full-page URL of a backend OrkaAuth route (login, stepup); never axios. */
+export const orkaAuthUrl = (action, next = "/") =>
+  `${API_BASE_URL}/auth/orkaauth/${action}?${new URLSearchParams({ next })}`;
+
+// The packaged desktop app without a web URL routes via the #fragment
+// (HashRouter under file://), so read and set the route there.
+const hashRouted = () => window.location.protocol === "file:";
+
+/** The app route (path + query) the user is on. */
+export const currentRoute = () =>
+  hashRouted() ? window.location.hash.slice(1) || "/" : `${window.location.pathname}${window.location.search}`;
+
+/** Full navigation to an app route (leaves any in-memory state behind). */
+export const goToRoute = (route) => {
+  if (hashRouted()) window.location.hash = `#${route}`;
+  else window.location.href = route;
+};
+
+// Pages that must stay reachable without a session.
+const PUBLIC_ROUTES = ["/login", "/register", "/signed-out", "/no-access"];
+export const isPublicRoute = (route) => {
+  const path = route.split("?")[0];
+  return PUBLIC_ROUTES.includes(path) || path.startsWith("/legal/");
+};
+
 // Auth is cookie-only: the access/refresh tokens are httpOnly cookies the
 // browser attaches itself (withCredentials). Nothing auth-related is ever
 // stored in localStorage or set as an Authorization header here.
@@ -76,6 +111,30 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    if (orkaAuthOn) {
+      const { status, data } = error.response || {};
+      // Signed in to OrkaAuth but no OrkaVault role (GUIDE §2).
+      if (status === 403 && data?.code === "orkaauth_no_access") {
+        if (!isPublicRoute(currentRoute())) goToRoute("/no-access");
+        return Promise.reject(error);
+      }
+      // Sensitive action needs a fresh TOTP (GUIDE §8): the portal asks for
+      // it, then the sign-in restarts and returns here. The user repeats the
+      // action; a POST is never replayed automatically.
+      if (status === 403 && data?.error === "step_up") {
+        window.location.assign(orkaAuthUrl("stepup", currentRoute()));
+        return Promise.reject(error);
+      }
+      // No session: the backend already refreshes inside requireAuth, so a
+      // 401 means sign in again. /login starts it.
+      if (status === 401) {
+        const route = currentRoute();
+        if (!isPublicRoute(route)) goToRoute(`/login?${new URLSearchParams({ next: route })}`);
+        return Promise.reject(error);
+      }
+      return Promise.reject(error);
+    }
+
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
 
@@ -89,15 +148,8 @@ api.interceptors.response.use(
         return api(originalRequest);
       } catch (err) {
         // Public pages (sign-in, registration, /legal/*) must stay reachable
-        // while logged out. The desktop app routes via the #fragment
-        // (HashRouter under file://), so read and set the route there.
-        const hashRouted = window.location.protocol === "file:";
-        const route = hashRouted ? window.location.hash.slice(1) || "/" : window.location.pathname;
-        const isPublic = route === "/login" || route === "/register" || route.startsWith("/legal/");
-        if (!isPublic) {
-          if (hashRouted) window.location.hash = "#/login";
-          else window.location.href = "/login";
-        }
+        // while logged out.
+        if (!isPublicRoute(currentRoute())) goToRoute("/login");
         return Promise.reject(err);
       }
     }

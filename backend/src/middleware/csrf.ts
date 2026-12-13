@@ -23,6 +23,7 @@
 import { Request, Response, NextFunction } from "express";
 import { randomBytes, timingSafeEqual } from "crypto";
 import { authCookieOptions } from "./auth";
+import { ORKAAUTH_ENABLED } from "../config/orkaauth";
 
 const CSRF_COOKIE = "csrfToken";
 const CSRF_HEADER = "x-csrf-token";
@@ -33,6 +34,8 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const EXEMPT_PATHS = [
   "/api/integrations/discord/interactions", // Ed25519 signature-verified webhook
   "/api/csp-report", // browser-sent CSP violation reports; no cookies/auth, only logs
+  // HMAC-signed OrkaAuth webhook (Phase 11b); exists only with the flag on.
+  ...(ORKAAUTH_ENABLED ? ["/api/integrations/orkaauth/webhook"] : []),
 ];
 
 /** GET /api/auth/csrf: reuse the current token if there is one, else mint one. */

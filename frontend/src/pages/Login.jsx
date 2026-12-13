@@ -1,17 +1,83 @@
-import React, { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { useNavigate, useLocation, useSearchParams, Link } from "react-router-dom";
 import { useAuth } from "../lib/authContext";
+import { orkaAuthUrl } from "../lib/api";
 import { GoogleLogin } from "@react-oauth/google";
 import GoogleAuthGate from "../components/GoogleAuthGate";
 import SystemUseBanner from "../components/SystemUseBanner";
 import AuthFrame, { PasswordField } from "../components/AuthFrame";
-import { Btn, Check, Field, Icon } from "../components/kit";
+import { Btn, Check, Field, Icon, Loader } from "../components/kit";
 import { generateDeviceKey, signChallenge, savePrivateKey } from "../lib/webCryptoMfa";
 
 // Sign in (V2 Phase 11): one raised card on the grid canvas (AuthFrame), one
 // filled button. The sign-in, Google and MFA flows are unchanged (R14).
+//
+// Phase 11c: with OrkaAuth on (GET /api/auth/mode) the page is one button
+// that hands over to the backend's OrkaAuth sign-in instead. Nothing starts
+// until it's pressed.
 
 export default function Login() {
+  const { loading, orkaAuth, user } = useAuth();
+  if (loading) {
+    return (
+      <AuthFrame title="Sign in to OrkaVault">
+        <Loader lg label="Checking your session" />
+      </AuthFrame>
+    );
+  }
+  return orkaAuth ? <OrkaAuthSignIn signedIn={Boolean(user)} /> : <ClassicLogin />;
+}
+
+/** Only a same-site app path, else "/" (the backend checks it again). */
+function safeNext(value) {
+  return typeof value === "string" && /^\/(?![/\\])/.test(value) && !value.startsWith("/login") ? value : "/";
+}
+
+function OrkaAuthSignIn({ signedIn }) {
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const next = safeNext(location.state?.from || params.get("next"));
+  // The bundled desktop build (file://) can't receive the sign-in redirect.
+  const fileBuild = window.location.protocol === "file:";
+  const [starting, setStarting] = useState(false);
+
+  // Sign-in starts only when the user presses the button (user decision,
+  // 2026-12-08), never on page load.
+  const start = () => {
+    setStarting(true);
+    window.location.assign(orkaAuthUrl("login", next));
+  };
+
+  // Already signed in (e.g. back on /login by hand): continue to the app.
+  useEffect(() => {
+    if (signedIn) navigate(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <AuthFrame title="Sign in to OrkaVault">
+      <SystemUseBanner />
+      {fileBuild ? (
+        <div className="ov-mpage-error" role="alert">
+          <span>This copy of the desktop app can't use the new sign-in. Open OrkaVault in your browser, or install the updated desktop app.</span>
+        </div>
+      ) : (
+        <div className="ov-form-stack">
+          <p className="ov-auth-lead">
+            <Icon name="progress.shield" size={18} />
+            You sign in to OrkaVault with your OrkaAuth account.
+          </p>
+          <Btn kind="filled" size="lg" icon="ui.login" className="ov-auth-main" loading={starting} onClick={start}>
+            Sign in with OrkaAuth
+          </Btn>
+        </div>
+      )}
+    </AuthFrame>
+  );
+}
+
+function ClassicLogin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);

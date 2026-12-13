@@ -209,7 +209,9 @@ function MfaResetCard() {
       pop(`${data.usersFlagged} ${data.usersFlagged === 1 ? "user" : "users"} must set up a new authenticator`);
       // This admin was signed out with everyone else; go to sign-in now
       // rather than on the next failed request.
-      await logout();
+      // The server already ended every session (tokensValidAfter), so a
+      // failed cookie delete here can't keep anyone in.
+      await logout().catch(() => {});
     } catch (e) {
       const msg = e.response?.data?.error || "Failed to require new MFA.";
       if (e.response?.data?.code === "STEP_UP_FAILED" || e.response?.status === 429) {
@@ -798,6 +800,8 @@ export default function Settings() {
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get("tab");
   const [tab, setTab] = useState(TAB_KEYS.includes(initialTab) ? initialTab : "policies");
+  // OrkaAuth (Phase 11c): MFA is OrkaAuth's; the force-reset route is gone.
+  const { orkaAuth } = useAuth();
   // Follow a new ?tab= while already here (sidebar OS Integrations rows).
   useEffect(() => {
     if (TAB_KEYS.includes(initialTab)) setTab(initialTab);
@@ -812,7 +816,7 @@ export default function Settings() {
             <>
               <PoliciesTab />
               <SignInBlocksCard />
-              <MfaResetCard />
+              {!orkaAuth && <MfaResetCard />}
             </>
           ) : tab === "departments" ? (
             <DepartmentsTab />

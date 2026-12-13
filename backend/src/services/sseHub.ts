@@ -28,6 +28,18 @@ export function removeClient(userId: string, res: Response): void {
   if (set.size === 0) clientsByUser.delete(userId);
 }
 
+/**
+ * Closes every open stream of a user whose sessions just ended (OrkaAuth
+ * webhook, Phase 11b §6). The browser's EventSource reconnects, and the
+ * reconnect is refused like any request from an ended session.
+ */
+export function disconnectUser(userId: string): void {
+  const set = clientsByUser.get(userId);
+  if (!set) return;
+  clientsByUser.delete(userId);
+  for (const res of set) res.end();
+}
+
 export function pushToUser(userId: string, event: unknown): void {
   const set = clientsByUser.get(userId);
   if (!set || set.size === 0) return;

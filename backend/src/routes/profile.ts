@@ -10,6 +10,7 @@ import bcrypt from "bcryptjs";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { writeAuditSafe } from "../services/audit";
 import { ipBlockGuard } from "../services/authThrottle";
+import { absentWhenOrkaAuth, ORKAAUTH_ENABLED } from "../config/orkaauth";
 
 const router = Router();
 
@@ -63,7 +64,8 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
       res.status(404).json({ error: "User not found." });
       return;
     }
-    res.json(user);
+    // OrkaAuth sign-in on: MFA is OrkaAuth's and every session passed it.
+    res.json(ORKAAUTH_ENABLED ? { ...user, mfaEnabled: true, mfaResetRequired: false } : user);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch profile." });
   }
@@ -77,7 +79,9 @@ router.patch("/me", requireAuth, async (req: AuthenticatedRequest, res: Response
       where: { id: req.user!.id },
       data: {
         ...(name && { name: name.trim() }),
-        ...(department && { department }),
+        // OrkaAuth sign-in on: the department comes from the token's Org-
+        // group (requireAuth re-mirrors it), so a self-edit is ignored.
+        ...(department && !ORKAAUTH_ENABLED && { department }),
         ...(startDate && { startDate: new Date(startDate) }),
       },
       select: {
@@ -120,7 +124,8 @@ router.post(
 );
 
 // PATCH /api/profile/password — change password
-router.patch("/password", ipBlockGuard, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+// Absent with OrkaAuth sign-in on (Phase 11b §5): the password is OrkaAuth's.
+router.patch("/password", absentWhenOrkaAuth, ipBlockGuard, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const { currentPassword, newPassword } = req.body;
   if (!currentPassword || !newPassword) {
     res.status(400).json({ error: "Current and new password are required." });

@@ -4,6 +4,7 @@ import { useAuth } from "../lib/authContext";
 import { format } from "date-fns";
 import { deletePrivateKey } from "../lib/webCryptoMfa";
 import { qrSvgDataUrl } from "../lib/qr";
+import { orkaAuthLinks } from "../lib/orkaAuthLinks";
 import MyAgreements from "../components/MyAgreements";
 import {
   Avatar,
@@ -27,7 +28,9 @@ import {
 /*
  * Profile (Phase 11). Page app, no page header: kit Tabs with icons.
  * Profile · Security (password + MFA + remembered devices) · Discord
- * (Manager/Admin) · My agreements. Until MFA is set up the page is only the
+ * (Manager/Admin) · My agreements. With OrkaAuth on (Phase 11d) there is no
+ * Security tab: the Profile tab's "Sign-in and security" card links to the
+ * portal instead. Until MFA is set up the page is only the
  * MFA card (the server's MFA allowlist blocks the rest anyway).
  * R14: the MFA setup / enable / disable / device-revoke calls and their
  * local key cleanup are unchanged; only the markup moved to the kit.
@@ -61,7 +64,10 @@ function InlineError({ text, onDismiss }) {
 
 export default function Profile() {
   const pop = usePop();
-  const { user: authUser, fetchUser } = useAuth();
+  // orkaAuth (Phase 11c/11d): password and MFA live in OrkaAuth; their routes
+  // are gone here, so the Profile tab links to the portal instead.
+  const { user: authUser, fetchUser, orkaAuth, portalUrl } = useAuth();
+  const orkaLinks = orkaAuthLinks(portalUrl);
   const [tab, setTab] = useState("profile");
   const [profile, setProfile] = useState(null);
   const [departments, setDepartments] = useState([]);
@@ -236,10 +242,10 @@ export default function Profile() {
   const mfaOn = !!profile?.mfaEnabled && !profile?.mfaResetRequired;
 
   useEffect(() => {
-    if (mfaOn) {
+    if (mfaOn && !orkaAuth) {
       fetchMfaDevices();
     }
-  }, [mfaOn]);
+  }, [mfaOn, orkaAuth]);
 
   const handleSave = async (e) => {
     e?.preventDefault?.();
@@ -563,7 +569,9 @@ export default function Profile() {
 
   const tabs = [
     { value: "profile", label: "Profile", icon: "ui.profile" },
-    { value: "security", label: "Security", icon: "ui.lock" },
+    // OrkaAuth: password and MFA moved to the Profile tab's "Sign-in and
+    // security" card, so the Security tab would be empty.
+    ...(orkaAuth ? [] : [{ value: "security", label: "Security", icon: "ui.lock" }]),
     ...(isApprover ? [{ value: "discord", label: "Discord", icon: "object.connector" }] : []),
     { value: "agreements", label: "My agreements", icon: "object.policy" },
   ];
@@ -630,14 +638,17 @@ export default function Profile() {
                       value={form.name}
                       onChange={(e) => setForm({ ...form, name: e.target.value })}
                     />
-                    <Field
-                      label="Department"
-                      type="select"
-                      value={form.department}
-                      placeholder={form.department ? undefined : "Select…"}
-                      options={departments.map((d) => d.name)}
-                      onChange={(e) => setForm({ ...form, department: e.target.value })}
-                    />
+                    {/* OrkaAuth: department comes from OrkaHR (the server ignores it). */}
+                    {!orkaAuth && (
+                      <Field
+                        label="Department"
+                        type="select"
+                        value={form.department}
+                        placeholder={form.department ? undefined : "Select…"}
+                        options={departments.map((d) => d.name)}
+                        onChange={(e) => setForm({ ...form, department: e.target.value })}
+                      />
+                    )}
                     <Field
                       label="Start date"
                       type="date"
@@ -691,10 +702,37 @@ export default function Profile() {
                 />
               )}
             </section>
+
+            {orkaAuth && (
+              <section className="ok-card">
+                <Head icon="progress.shield" title="Sign-in and security" />
+                <div className="ov-form-stack">
+                  <p className="ov-muted-note">
+                    Managed by OrkaAuth. Your password, two-factor authentication and terms live there, and changes
+                    apply to every Orka app you use.
+                  </p>
+                  {orkaLinks ? (
+                    <div className="ov-link-actions">
+                      <Btn as="a" kind="outlined" icon="ui.key" href={orkaLinks.password}>
+                        Change password
+                      </Btn>
+                      <Btn as="a" kind="outlined" icon="progress.shield" href={orkaLinks.mfa}>
+                        Two-factor authentication
+                      </Btn>
+                      <Btn as="a" kind="text" icon="ui.grid" href={orkaLinks.home}>
+                        Back to OrkaAuth
+                      </Btn>
+                    </div>
+                  ) : (
+                    <p className="ov-muted-note">The OrkaAuth address isn't configured. Ask an admin.</p>
+                  )}
+                </div>
+              </section>
+            )}
           </TabPanel>
         )}
 
-        {tab === "security" && (
+        {tab === "security" && !orkaAuth && (
           <TabPanel idBase={TAB_BASE} value="security" className="ov-form-stack ov-tabpanel">
             <section className="ok-card">
               <Head icon="ui.key" title="Password" />

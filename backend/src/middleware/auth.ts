@@ -10,6 +10,11 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma, Role } from "../lib/prismaClient";
 import { pendingAcceptances, PendingAcceptance } from "../services/legalAcceptance";
+import { ORKAAUTH_ENABLED } from "../config/orkaauth";
+// Circular (orkaauthSession imports authCookieOptions / isTokenRevoked from
+// here); safe because both sides only use each other inside functions.
+import { resolveOrkaAuthSession } from "../services/orkaauthSession";
+import type { OrkaAuthClaims } from "../services/orkaauthToken";
 
 // The only authenticated endpoints reachable while a policy (Terms, Privacy,
 // System Use Notice) is pending: what the gate itself needs (logout and
@@ -72,6 +77,9 @@ export interface AuthenticatedRequest extends Request {
   };
   // Computed once per request by requireAuth (GET /auth/me returns it).
   pendingAcceptances?: PendingAcceptance[];
+  // ORKAAUTH_ENABLED only: the verified OrkaAuth access token and its claims
+  // (step-up checks, in-app role changes). Never sent to the browser.
+  orkaauth?: { claims: OrkaAuthClaims; accessToken: string };
 }
 
 /**
@@ -139,6 +147,11 @@ export async function requireAuth(
   next: NextFunction,
 ): Promise<void> {
   try {
+    if (ORKAAUTH_ENABLED) {
+      await requireOrkaAuthSession(req, res, next);
+      return;
+    }
+
     const token = req.cookies?.accessToken;
     if (!token) {
       res
@@ -260,6 +273,69 @@ export async function requireAuth(
     console.error("[Auth] Middleware error:", error);
     res.status(500).json({ error: "Authentication service error." });
   }
+}
+
+/**
+ * requireAuth with ORKAAUTH_ENABLED on (Phase 11b §4). The session comes
+ * from the OrkaAuth cookies (refreshed when needed, services/
+ * orkaauthSession.ts); role, clearance, international access and department
+ * come from the verified token's groups, so every requireRole,
+ * isAccountInManagerScope and clearance check works unchanged. MFA is
+ * OrkaAuth's (every token is aal2), so there is no MFA-setup hold here.
+ * The policy gate stays: acceptance is OrkaVault's.
+ */
+async function requireOrkaAuthSession(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const session = await resolveOrkaAuthSession(req, res);
+  if (!session.ok) {
+    res.status(session.status).json({ error: session.error, ...(session.code && { code: session.code }) });
+    return;
+  }
+  const { user, access } = session;
+
+  // Deactivated locally (webhook user.disabled / offboarded, or the
+  // offboarding cron): held until a full sign-in through OrkaAuth.
+  if (!user.active) {
+    res.status(403).json({ error: "Your account has been deactivated." });
+    return;
+  }
+
+  req.orkaauth = { claims: session.claims, accessToken: session.accessToken };
+  req.user = {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: access.role,
+    active: user.active,
+    notificationsOn: user.notificationsOn,
+    googleId: user.googleId,
+    startDate: user.startDate,
+    endDate: user.endDate,
+    avatarUrl: user.avatarUrl,
+    favorites: user.favorites,
+    managedCollections: user.managedCollections,
+    clearanceLevel: access.clearanceLevel,
+    // Every OrkaAuth token is aal2: the second factor was checked there.
+    mfaEnabled: true,
+    mfaResetRequired: false,
+  };
+
+  const cleanUrl = req.originalUrl.split("?")[0];
+  const pending = await pendingAcceptances(user.id);
+  req.pendingAcceptances = pending;
+  if (pending.length > 0 && !LEGAL_GATE_ALLOWED_URLS.includes(cleanUrl)) {
+    res.status(403).json({
+      error: "You must review and accept the updated policies before continuing.",
+      legalAcknowledgmentRequired: true,
+      pendingAcceptances: pending,
+    });
+    return;
+  }
+
+  next();
 }
 
 /**

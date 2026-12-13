@@ -38,6 +38,20 @@ export const authLimiter = rateLimit({
   message: { error: "Too many attempts. Please wait a few minutes and try again." },
 });
 
+/**
+ * OrkaAuth sign-in redirects (Phase 11b: /api/auth/orkaauth/login|callback|
+ * stepup). Each sign-in is two requests and no password is typed here, so
+ * this is looser than authLimiter: a whole office behind one IP signing in
+ * at 9 am must not trip it.
+ */
+export const orkaAuthSignInLimiter = rateLimit({
+  ...common,
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  keyGenerator: ipKey,
+  message: { error: "Too many sign-in attempts. Please wait a few minutes and try again." },
+});
+
 /** Unauthenticated CSP violation reports: keeps a noisy or hostile client from flooding the logs. */
 export const cspReportLimiter = rateLimit({
   ...common,

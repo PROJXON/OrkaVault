@@ -529,6 +529,18 @@ model Collection {
   managers    User[]   @relation("ManagedCollections")
 }
 
+// OrkaAuth webhook deliveries already processed (Phase 11b §6): the replay
+// store. OrkaAuth retries a delivery with the same id for up to ~22 h, so a
+// seen id answers 2xx and does nothing. Rows are pruned after 7 days by the
+// daily cron in index.ts. Only written with ORKAAUTH_ENABLED on.
+model OrkaAuthWebhookDelivery {
+  id         String   @id
+  type       String
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
+}
+
 // Configurable list of department names (Settings → Departments tab).
 // User.department stays a free-text String (not a relation) — it's just
 // validated/populated against this list, so existing user rows never need

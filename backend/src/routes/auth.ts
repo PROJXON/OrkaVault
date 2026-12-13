@@ -29,6 +29,9 @@ import { issueCsrfToken, clearCsrfCookie } from "../middleware/csrf";
 import { authLimiter } from "../middleware/rateLimit";
 import { writeAudit, writeAuditSafe, attemptedEmail } from "../services/audit";
 import type { AuditAction } from "../config/auditActions";
+import { ORKAAUTH_ENABLED, absentWhenOrkaAuth, orkaAuthConfig } from "../config/orkaauth";
+import { cookieNames } from "../services/orkaauthSession";
+import { orkaAuthSignOut } from "./orkaauth";
 import {
   pendingAcceptances,
   recordAcceptances,
@@ -59,6 +62,26 @@ function setAuthCookies(res: Response, payload: JwtPayload) {
 // GET /api/auth/csrf — issue a CSRF token (see middleware/csrf.ts). Public:
 // login/register are protected too, so it has to work before sign-in.
 router.get("/csrf", issueCsrfToken);
+
+// GET /api/auth/mode — public: which sign-in the frontend shows (Phase 11b).
+// Flag off: {orkaauth: false} and nothing else. Flag on: the portal URL (for
+// "Sign out everywhere" / account links) and whether a step-up is waiting
+// for the sign-in to restart (routes/orkaauth.ts /stepup). No other config.
+router.get("/mode", (req: Request, res: Response) => {
+  if (!ORKAAUTH_ENABLED) {
+    res.json({ orkaauth: false });
+    return;
+  }
+  res.json({
+    orkaauth: true,
+    portalUrl: orkaAuthConfig().portalUrl,
+    stepUpPending: Boolean(req.cookies?.[cookieNames().stepUp]),
+  });
+});
+
+// OrkaAuth sign-in on (Phase 11b §5): the local sign-in routes are absent.
+// /me, /csrf, /acknowledge and /logout stay (policy acceptance is OrkaVault's).
+router.use(["/register", "/login", "/refresh", "/google", "/mfa"], absentWhenOrkaAuth);
 
 // POST /api/auth/register
 router.post("/register", ipBlockGuard, authLimiter, async (req: Request, res: Response) => {
@@ -475,6 +498,13 @@ router.post("/acknowledge", requireAuth, async (req: AuthenticatedRequest, res: 
 
 // POST /api/auth/logout
 router.post("/logout", (_req: Request, res: Response) => {
+  if (ORKAAUTH_ENABLED) {
+    orkaAuthSignOut(_req, res).catch((error) => {
+      console.error("[Logout]", error);
+      res.status(500).json({ error: "Sign-out failed." });
+    });
+    return;
+  }
   // Same attributes the cookies were set with, or the browser keeps them.
   res.clearCookie("accessToken", authCookieOptions());
   res.clearCookie("refreshToken", authCookieOptions());

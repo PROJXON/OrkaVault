@@ -27,6 +27,9 @@ import externalAuditRoutes from "./routes/externalAudit";
 import docsRoutes from "./routes/docs";
 import homeRoutes from "./routes/home";
 import authBlocksRoutes from "./routes/authBlocks";
+import orkaauthRoutes from "./routes/orkaauth";
+import { ORKAAUTH_ENABLED } from "./config/orkaauth";
+import { pruneOrkaAuthWebhookDeliveries } from "./services/orkaauthWebhook";
 import { encryptLegacyMfaSecrets } from "./services/mfaCrypto";
 import { sweepAuthThrottle } from "./services/authThrottle";
 import { checkApiKeyExpiry, EXTERNAL_API_ENABLED } from "./services/apiKeys";
@@ -82,6 +85,11 @@ app.use("/api/content", express.json({ limit: "512kb" }));
 // the exact raw bytes Discord signed — must be scoped ahead of the global
 // express.json() below, same pattern as the /api/accounts override above.
 app.use("/api/integrations/discord/interactions", express.raw({ type: "application/json" }));
+// OrkaAuth webhook (Phase 11b): the HMAC covers the raw bytes, so the same
+// pattern. Only with the flag on: with it off nothing changes.
+if (ORKAAUTH_ENABLED) {
+  app.use("/api/integrations/orkaauth/webhook", express.raw({ type: "application/json", limit: "64kb" }));
+}
 // Browser CSP violation reports (POST /api/csp-report) arrive as
 // application/csp-report, which express.json() ignores by default. Small
 // limit: a report is a few hundred bytes and this endpoint is unauthenticated.
@@ -99,6 +107,11 @@ app.use(requireCsrf);
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 
 // ─── Mount Routes ──────────────────────────────────────────────────────
+// OrkaAuth sign-in (Phase 11b), ahead of /api/auth so its /login etc. are
+// reached. Not mounted with the flag off: those paths don't exist then.
+if (ORKAAUTH_ENABLED) {
+  app.use("/api/auth/orkaauth", orkaauthRoutes);
+}
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/accounts", accountRoutes);
@@ -219,6 +232,16 @@ async function checkAuditRetention() {
 app.listen(PORT, async () => {
   console.log(`🚀 OrkaVault API running on http://localhost:${PORT}`);
   console.log(`[ExternalAudit] external audit API is ${EXTERNAL_API_ENABLED ? "ENABLED" : "disabled"}.`);
+  if (ORKAAUTH_ENABLED) {
+    console.log("[OrkaAuth] sign-in through OrkaAuth is ENABLED; the local sign-in routes are off.");
+    // Daily: forget processed webhook delivery ids older than 7 days.
+    const prune = () =>
+      pruneOrkaAuthWebhookDeliveries().catch((error) =>
+        console.error("[Cron] OrkaAuth webhook delivery prune failed:", error),
+      );
+    await prune();
+    setInterval(prune, 24 * 60 * 60 * 1000);
+  }
 
   // One-time (no-op after the first successful run) — see seedDefaultDepartments jsdoc
   await seedDefaultDepartments().catch((error) =>

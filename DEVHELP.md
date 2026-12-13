@@ -26,6 +26,80 @@ curl -c jar -b jar -H "X-CSRF-Token: <token>" -H "Content-Type: application/json
 Without the header you get `403 {"code":"CSRF_INVALID"}`. Auth routes are
 rate-limited to 30 requests per 15 min per IP (restart the API to reset).
 
+## OrkaAuth sign-in (Phase 11b, behind a flag)
+
+`ORKAAUTH_ENABLED` switches sign-in to OrkaAuth. Unset (the default) =
+today's password / Google / MFA sign-in, unchanged. Rollback = unset it and
+restart. With it on, a missing value below stops the API at startup with a
+message naming it.
+
+Local block for `backend/.env`, against OrkaAuth's local stack. The client
+id and webhook secret come from the OrkaAuth portal (Admin → Apps →
+OrkaVault: General tab / Webhook tab):
+
+```
+ORKAAUTH_ENABLED=true
+ORKAAUTH_ISSUER=http://127.0.0.1:54421/auth/v1
+ORKAAUTH_PORTAL_URL=http://127.0.0.1:3000
+ORKAAUTH_CLIENT_ID=<the OAuth client id from the General tab>
+ORKAAUTH_REDIRECT_URI=http://localhost:5001/api/auth/orkaauth/callback
+ORKAAUTH_WEBHOOK_SECRET=<the whsec_ value from the Webhook tab>
+FRONTEND_URL=http://localhost:3001
+```
+
+- `ORKAAUTH_REDIRECT_URI` must be registered in OrkaAuth **exactly** as
+  written (Redirect URIs). It points straight at the API. Cookies are
+  scoped by host, not port, so the app on `localhost:<any port>` sees them.
+- The OrkaAuth portal uses port 3000 locally, the same as Vite, so Vite
+  moves to the next free port (usually 3001). Set `FRONTEND_URL` to the
+  port Vite prints; sign-in lands there.
+- Register OrkaVault's **home URL** in OrkaAuth as `FRONTEND_URL` plus a
+  trailing slash (e.g. `http://localhost:3001/`). The step-up return must
+  match it exactly.
+- Optional: `ORKAAUTH_BACKEND_URL` (when the API reaches OrkaAuth at a
+  different address than the issuer, e.g. in containers),
+  `ORKAAUTH_SIGNUP_KEY` (an `oasec_…` key with scope `signup:approve`;
+  without it sign-up approvals answer `{configured: false}`).
+- Webhooks need a public `https://` URL on port 443, so they don't reach a
+  local API. Use the end-to-end rehearsal (OrkaAuth's phase 35) for them.
+- Production: the same variables on Render, with the production issuer,
+  portal and callback (`<API origin>/api/auth/orkaauth/callback`).
+
+### Frontend and desktop app (Phase 11c)
+
+The web frontend needs no setting: it asks `GET /api/auth/mode` at start and
+shows the OrkaAuth button, `/signed-out` and `/no-access` when the flag is on.
+
+The desktop app can't receive the sign-in redirect from its bundled
+`file://` pages, so a desktop build for OrkaAuth loads OrkaVault's web URL
+instead ("web-URL mode"). In PowerShell, from `frontend/` (replace the
+second line's two origins with the production issuer and portal origins):
+
+```
+$env:DESKTOP_WEB_URL = "https://draipify.com/"
+$env:DESKTOP_NAV_ORIGINS = "https://ISSUER-HOST,https://PORTAL-HOST"
+$env:ELECTRON = "true"
+npm run build
+npm run build:electron
+```
+
+The build prints `[orka-desktop] web-URL mode: …` with the allowed origins.
+
+- `DESKTOP_NAV_ORIGINS` lists the only other sites the app window may open
+  in itself: OrkaAuth's issuer (the Supabase project URL, origin only) and
+  the portal. The API origin from `VITE_API_URL` is added automatically.
+  Every other link opens in the system browser; a redirect anywhere else
+  is blocked.
+- https only (http is accepted for `localhost` rehearsals). A bad value
+  fails the build.
+- Without `DESKTOP_WEB_URL` the desktop app loads its bundled files as
+  before, and with the flag on it shows "open OrkaVault in your browser".
+- Local rehearsal: `npm run electron:dev` with `DESKTOP_WEB_URL` set to the
+  Vite URL and `DESKTOP_NAV_ORIGINS` to the local issuer and portal.
+
+After pulling Phase 11b, run `npm run prisma:db` once (new table
+`OrkaAuthWebhookDelivery`).
+
 ## External audit API (OrkaSecurity, Phase 4c)
 
 A read-only API that OrkaSecurity polls for OrkaVault's audit log:
