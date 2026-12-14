@@ -45,7 +45,7 @@ export default function Sidebar({ collapsed, onToggleCollapse, onNavigate }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { pathname } = location;
-  const groups = navFor(user.role);
+  const groups = navFor(user.role, orkaAuth);
   const [aboutOpen, setAboutOpen] = useState(false);
   // Weekly loop (Phase 9, MANAGER/ADMIN only, R7). Follows the previewed
   // role, so "View as User" hides it like the rest of the staff nav.

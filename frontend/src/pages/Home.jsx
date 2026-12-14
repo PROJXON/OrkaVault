@@ -137,7 +137,7 @@ const linkTool = (to, label) => (
 );
 
 export default function Home() {
-  const { user } = useAuth();
+  const { user, orkaAuth } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [data, setData] = useState(null);
@@ -570,7 +570,7 @@ export default function Home() {
             <Head icon="ui.admin" tone="neutral" title="Admin" />
             <StatTiles>
               <StatTile label="Flagged Workspace events (7 days)" icon="ui.flag" value={String(admin.flaggedThisWeek)} />
-              <StatTile label="Users leaving (14 days)" icon="ui.logout" value={String(admin.usersEnding)} />
+              {!orkaAuth && <StatTile label="Users leaving (14 days)" icon="ui.logout" value={String(admin.usersEnding)} />}
               <StatTile label="API keys expiring (7 days)" icon="ui.key" value={String(admin.apiKeysExpiring)} />
               <StatTile label="QR codes pending" icon="ui.screenshot" value={String(admin.qrPending)} />
             </StatTiles>

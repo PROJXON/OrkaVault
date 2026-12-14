@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from "react";
 import api from "../lib/api";
 import { format } from "date-fns";
+import { useAuth } from "../lib/authContext";
+import { orkaAuthLinks } from "../lib/orkaAuthLinks";
 import {
   Avatar,
   Btn,
@@ -88,6 +90,8 @@ export default function Directory() {
   const [gapStep, setGapStep] = useState(null);
   const confirm = useConfirm();
   const pop = usePop();
+  const { orkaAuth, portalUrl } = useAuth();
+  const orkaLinks = orkaAuth ? orkaAuthLinks(portalUrl) : null;
 
   useEffect(() => {
     fetchDirectory();
@@ -234,6 +238,27 @@ export default function Directory() {
       sortValue: (u) => (u.lastActive ? new Date(u.lastActive).getTime() : null),
       render: (u) => (u.lastActive ? format(new Date(u.lastActive), "MMM d, yyyy") : <span className="ov-sub">–</span>),
     },
+    ...(orkaLinks
+      ? [
+          {
+            key: "orkaauth",
+            label: <span className="ok-sr">OrkaAuth</span>,
+            sortable: false,
+            num: true,
+            render: (u) => (
+              <a
+                href={orkaLinks.user(u.id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Change ${u.name} in OrkaAuth`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                Change in OrkaAuth
+              </a>
+            ),
+          },
+        ]
+      : []),
   ];
 
   const su = selectedUser;
@@ -285,6 +310,12 @@ export default function Directory() {
               </section>
             </div>
 
+            {orkaAuth && (
+              <p className="ov-muted-note">
+                Roles, clearance, international access, end dates and deactivation are changed in OrkaAuth. Use Change in
+                OrkaAuth on a person to open their page there.
+              </p>
+            )}
             <section className="ok-card">
               <Head icon="object.people" tone="people" title="People" tools={<span className="ov-sub ok-num">{filteredUsers.length}</span>} />
               <Table
@@ -328,25 +359,33 @@ export default function Directory() {
         footer={
           <footer>
             <span className="foot-x">
-              <Btn
-                kind="danger"
-                icon="ui.lock"
-                onClick={async () => {
-                  const u = su;
-                  if (
-                    await confirm({
-                      verb: "Deactivate",
-                      object: u.name,
-                      icon: "ui.lock",
-                      text: "Next you choose: move them to GAP, or revoke their access now.",
-                    })
-                  ) {
-                    setGapStep({ id: u.id, name: u.name });
-                  }
-                }}
-              >
-                Deactivate
-              </Btn>
+              {orkaAuth ? (
+                orkaLinks && (
+                  <Btn as="a" kind="tonal" icon="ui.admin" href={orkaLinks.user(su?.id ?? "")} target="_blank" rel="noopener noreferrer">
+                    Change in OrkaAuth
+                  </Btn>
+                )
+              ) : (
+                <Btn
+                  kind="danger"
+                  icon="ui.lock"
+                  onClick={async () => {
+                    const u = su;
+                    if (
+                      await confirm({
+                        verb: "Deactivate",
+                        object: u.name,
+                        icon: "ui.lock",
+                        text: "Next you choose: move them to GAP, or revoke their access now.",
+                      })
+                    ) {
+                      setGapStep({ id: u.id, name: u.name });
+                    }
+                  }}
+                >
+                  Deactivate
+                </Btn>
+              )}
             </span>
             <Btn
               kind="filled"

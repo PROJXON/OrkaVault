@@ -3,7 +3,6 @@ import api from "../lib/api";
 import { refreshNavBadges } from "../lib/navBadges";
 import { format } from "date-fns";
 import { useAuth } from "../lib/authContext";
-import { orkaAuthLinks } from "../lib/orkaAuthLinks";
 import { CLEARANCE_TIERS } from "../lib/clearance";
 import {
   Avatar,
@@ -15,7 +14,6 @@ import {
   Field,
   FilterBar,
   Head,
-  Icon,
   IconBtn,
   Popout,
   SearchBox,
@@ -38,13 +36,6 @@ import {
  * through Confirm and name the user(s); bulk delete keeps the typed
  * "approve". The server enforces every rule (no self role change, ADMIN
  * only); the hidden buttons here are UX.
- *
- * OrkaAuth on (Phase 11c): role (User / Manager), clearance and
- * international access are saved through OrkaAuth by the backend; admin
- * roles and departments are read-only here; deactivate, bulk delete and
- * restore give way to a portal note. Sign-up and access requests are
- * decided in the OrkaAuth console (Phase 11f): a helper line links there.
- * The backend's refusal text is shown as is.
  */
 
 const ROLE_LABEL = { USER: "User", MANAGER: "Manager", ADMIN: "Admin" };
@@ -69,8 +60,7 @@ export default function Users() {
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [showBulkSelect, setShowBulkSelect] = useState(false);
   const [activeTab, setActiveTab] = useState("active"); // "active" | "deactivated"
-  const { user: currentUser, orkaAuth, portalUrl } = useAuth();
-  const orkaLinks = orkaAuthLinks(portalUrl);
+  const { user: currentUser } = useAuth();
   const confirm = useConfirm();
   const pop = usePop();
 
@@ -168,7 +158,6 @@ export default function Users() {
       department: u.department || "",
       startDate: u.startDate ? new Date(u.startDate).toISOString().split("T")[0] : "",
       clearanceLevel: u.clearanceLevel || "",
-      internationalAccess: !!u.internationalAccess,
       endDate: u.endDate ? new Date(u.endDate).toISOString().split("T")[0] : "",
       managedCollectionIds: u.managedCollections?.map((c) => c.id) || [],
     });
@@ -186,11 +175,7 @@ export default function Users() {
         endDate: editingUser.endDate || null,
       });
       await api.patch(`/users/${editingUser.id}/profile`, {
-        // OrkaAuth: the department is OrkaHR's (the server refuses a change);
-        // international access is an OrkaAuth group.
-        ...(orkaAuth
-          ? { internationalAccess: editingUser.internationalAccess }
-          : { department: editingUser.department }),
+        department: editingUser.department,
         startDate: editingUser.startDate || null,
         clearanceLevel: editingUser.clearanceLevel || null,
         managedCollectionIds: editingUser.role === "MANAGER" ? editingUser.managedCollectionIds : [],
@@ -320,11 +305,8 @@ export default function Users() {
       sortable: false,
       num: true,
       render: (u) => {
-        // OrkaAuth: account status is OrkaAuth's, not restored from here.
         if (u.revoked)
-          return orkaAuth ? (
-            <span className="ov-sub">Managed in OrkaAuth</span>
-          ) : (
+          return (
             <Btn size="sm" kind="tonal" icon="ui.undo" onClick={() => handleRestore(u)}>
               Restore
             </Btn>
@@ -333,9 +315,7 @@ export default function Users() {
         return (
           <span className="ov-row-actions">
             <IconBtn icon="ui.edit" size="sm" label={`Edit ${u.name}`} tip="Edit" onClick={() => openEditModal(u)} />
-            {!orkaAuth && (
-              <IconBtn icon="ui.lock" size="sm" label={`Deactivate ${u.name}`} tip="Deactivate" onClick={() => handleDeactivate(u)} />
-            )}
+            <IconBtn icon="ui.lock" size="sm" label={`Deactivate ${u.name}`} tip="Deactivate" onClick={() => handleDeactivate(u)} />
           </span>
         );
       },
@@ -398,7 +378,7 @@ export default function Users() {
             ],
           }}
           actions={
-            activeTab === "active" && !orkaAuth ? (
+            activeTab === "active" ? (
               <Toggle
                 label="Bulk select"
                 showLabel
@@ -429,34 +409,6 @@ export default function Users() {
           </section>
         ) : (
           <>
-            {orkaAuth && (
-              <p className="ov-muted-note">
-                Sign-up and access requests are decided in OrkaAuth.
-                {orkaLinks && (
-                  <>
-                    {" "}
-                    <a href={orkaLinks.approvals}>Open the OrkaAuth console</a>
-                  </>
-                )}
-              </p>
-            )}
-            {orkaAuth && (
-              <div className="ov-note" style={{ "--tone": "var(--brand)" }}>
-                <span className="ov-note-h">
-                  <Icon name="ui.info" size={16} />
-                  Deactivating someone happens in OrkaAuth
-                </span>
-                <span>
-                  Disable the account in the OrkaAuth portal. That signs them out everywhere and revokes their grants here.
-                  {orkaLinks && (
-                    <>
-                      {" "}
-                      <a href={orkaLinks.home}>Open OrkaAuth</a>
-                    </>
-                  )}
-                </span>
-              </div>
-            )}
             {pendingUsers.length > 0 && (
               <section className="ok-card">
                 <Head
@@ -549,25 +501,15 @@ export default function Users() {
                 <div className="ov-form-grid">
                   <Field label="Name" icon="field.f-text" value={editingUser.name} readOnly />
                   <Field label="Email" icon="field.f-email" value={editingUser.email} readOnly />
-                  {orkaAuth ? (
-                    <Field
-                      label="Department"
-                      icon="object.org"
-                      value={editingUser.department || "Not set"}
-                      readOnly
-                      hint="Comes from OrkaHR through OrkaAuth."
-                    />
-                  ) : (
-                    <Field
-                      label="Department"
-                      type="select"
-                      icon="object.org"
-                      placeholder="Not set"
-                      options={deptOptions}
-                      value={editingUser.department}
-                      onChange={(e) => setEdit({ department: e.target.value })}
-                    />
-                  )}
+                  <Field
+                    label="Department"
+                    type="select"
+                    icon="object.org"
+                    placeholder="Not set"
+                    options={deptOptions}
+                    value={editingUser.department}
+                    onChange={(e) => setEdit({ department: e.target.value })}
+                  />
                   <Field
                     label="Start date"
                     type="date"
@@ -579,28 +521,18 @@ export default function Users() {
               )}
               {editTab === "role" && (
                 <div className="ov-form-grid">
-                  {orkaAuth && editingUser.role === "ADMIN" ? (
-                    <Field
-                      label="Role"
-                      icon="ui.admin"
-                      value="Admin"
-                      readOnly
-                      hint="Admin roles are managed in the OrkaAuth portal."
-                    />
-                  ) : (
-                    <Field
-                      label="Role"
-                      type="select"
-                      icon="ui.admin"
-                      options={[
-                        { value: "USER", label: "User" },
-                        { value: "MANAGER", label: "Manager" },
-                        ...(orkaAuth ? [] : [{ value: "ADMIN", label: "Admin" }]),
-                      ]}
-                      value={editingUser.role}
-                      onChange={(e) => setEdit({ role: e.target.value })}
-                    />
-                  )}
+                  <Field
+                    label="Role"
+                    type="select"
+                    icon="ui.admin"
+                    options={[
+                      { value: "USER", label: "User" },
+                      { value: "MANAGER", label: "Manager" },
+                      { value: "ADMIN", label: "Admin" },
+                    ]}
+                    value={editingUser.role}
+                    onChange={(e) => setEdit({ role: e.target.value })}
+                  />
                   <Field
                     label="Clearance level"
                     type="select"
@@ -610,13 +542,6 @@ export default function Users() {
                     value={editingUser.clearanceLevel}
                     onChange={(e) => setEdit({ clearanceLevel: e.target.value })}
                   />
-                  {orkaAuth && (
-                    <Check
-                      label="International access"
-                      checked={editingUser.internationalAccess}
-                      onChange={(on) => setEdit({ internationalAccess: on })}
-                    />
-                  )}
                 </div>
               )}
               {editTab === "collections" &&

@@ -339,7 +339,9 @@ async function adminStats(now: Date, openAlerts: number) {
   const [pendingUsers, usersEnding, flaggedThisWeek, apiKeysExpiring, qrPending] = await Promise.all([
     // Same as GET /users/pending-count. With OrkaAuth on, sign-ups are decided there (Phase 11f).
     ORKAAUTH_ENABLED ? Promise.resolve(0) : prisma.user.count({ where: { active: false, revoked: false } }),
-    prisma.user.count({ where: { active: true, endDate: { gt: now, lte: new Date(now.getTime() + 14 * DAY) } } }),
+    ORKAAUTH_ENABLED
+      ? Promise.resolve(0)
+      : prisma.user.count({ where: { active: true, endDate: { gt: now, lte: new Date(now.getTime() + 14 * DAY) } } }),
     prisma.workspaceActivityEvent.count({ where: { flagged: true, occurredAt: { gte: new Date(now.getTime() - 7 * DAY) } } }),
     prisma.apiKey.count({ where: { revokedAt: null, expiresAt: { gt: now, lte: new Date(now.getTime() + 7 * DAY) } } }),
     prisma.account.count({

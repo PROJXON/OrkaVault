@@ -79,10 +79,10 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
 // Local-sign-in-only screens (Register): with OrkaAuth on (Phase 11c) the
 // backend route is gone and accounts come from OrkaAuth, so send to /login.
-const ClassicSignInOnly = ({ children }) => {
+const ClassicSignInOnly = ({ children, orkaAuthPath = "/login" }) => {
   const { loading, orkaAuth } = useAuth();
   if (loading) return null;
-  return orkaAuth ? <Navigate to="/login" replace /> : children;
+  return orkaAuth ? <Navigate to={orkaAuthPath} replace /> : children;
 };
 
 const AppRoutes = () => {
@@ -177,7 +177,9 @@ const AppRoutes = () => {
           path="users"
           element={
             <ProtectedRoute allowedRoles={["ADMIN"]}>
-              <Users />
+              <ClassicSignInOnly orkaAuthPath="/directory">
+                <Users />
+              </ClassicSignInOnly>
             </ProtectedRoute>
           }
         />

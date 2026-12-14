@@ -141,6 +141,7 @@ app.use(errorHandler);
 
 /** Offboarding alert: flag users with endDate within 30 days */
 async function checkOffboarding() {
+  if (ORKAAUTH_ENABLED) return;
   try {
     const now = new Date();
     const thirtyDaysFromNow = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);

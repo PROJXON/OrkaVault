@@ -15,13 +15,6 @@ import { checkTotp, TOTP_ERRORS } from "../services/mfaGuard";
 import { apiKeyStepUpLimiter } from "../middleware/rateLimit";
 import { ipBlockGuard } from "../services/authThrottle";
 import { ORKAAUTH_ENABLED, absentWhenOrkaAuth, orkaAuthConfig } from "../config/orkaauth";
-import {
-  CLEARANCE_LEVELS,
-  OrkaAuthRoleError,
-  setClearanceViaOrkaAuth,
-  setInternationalViaOrkaAuth,
-  setRoleViaOrkaAuth,
-} from "../services/orkaauthRoles";
 
 const router = Router();
 
@@ -35,13 +28,12 @@ function refuseLocalDeactivation(res: Response) {
   });
 }
 
-function sendRoleError(res: Response, error: unknown, label: string) {
-  if (error instanceof OrkaAuthRoleError) {
-    res.status(error.status).json({ error: error.message, ...(error.reason && { reason: error.reason }) });
-    return;
-  }
-  console.error(`[Users] ${label} via OrkaAuth failed:`, error);
-  res.status(500).json({ error: "The change could not be saved." });
+function refuseManagedInOrkaAuth(res: Response) {
+  res.status(409).json({
+    error: "People's access is changed on their page in the OrkaAuth portal.",
+    code: "orkaauth_managed",
+    portalUrl: orkaAuthConfig().portalUrl,
+  });
 }
 
 // The acting admin, for writeAudit()/auditRows().
@@ -262,6 +254,10 @@ router.patch(
   requireAuth,
   requireRole("ADMIN"),
   async (req: AuthenticatedRequest, res: Response) => {
+    if (ORKAAUTH_ENABLED) {
+      refuseManagedInOrkaAuth(res);
+      return;
+    }
     if (req.user!.id === req.params.id) {
       res.status(403).json({ error: "You cannot change your own role." });
       return;
@@ -273,35 +269,6 @@ router.patch(
     }
     if (!["USER", "MANAGER"].includes(role)) {
       res.status(400).json({ error: "Invalid role." });
-      return;
-    }
-    if (ORKAAUTH_ENABLED) {
-      // Through OrkaAuth's admin API with this admin's token (§5). Admin
-      // roles are portal-only, so an admin's role can't be changed here.
-      try {
-        const targetId = asString(req.params.id)!;
-        const before = await prisma.user.findUnique({ where: { id: targetId }, select: { role: true, email: true } });
-        if (!before) {
-          res.status(404).json({ error: "User not found." });
-          return;
-        }
-        if (before.role === "ADMIN") {
-          res.status(403).json({ error: "Admin roles are managed in the OrkaAuth portal." });
-          return;
-        }
-        await setRoleViaOrkaAuth(req, targetId, role);
-        if (before.role !== role) {
-          await writeAuditSafe({
-            action: "USER_ROLE_CHANGED",
-            ...actor(req),
-            metadata: { targetUserId: targetId, targetEmail: before.email, from: before.role, to: role, via: "orkaauth" },
-          });
-        }
-        const user = await prisma.user.findUnique({ where: { id: targetId } });
-        res.json({ message: "Role updated.", user: user && safeUser(user) });
-      } catch (error) {
-        sendRoleError(res, error, "Role change");
-      }
       return;
     }
     try {
@@ -340,6 +307,10 @@ router.patch(
   requireAuth,
   requireRole("ADMIN"),
   async (req: AuthenticatedRequest, res: Response) => {
+    if (ORKAAUTH_ENABLED) {
+      refuseManagedInOrkaAuth(res);
+      return;
+    }
     const { endDate } = req.body;
     try {
       const before = await prisma.user.findUnique({
@@ -495,64 +466,20 @@ router.patch(
   requireAuth,
   requireRole("ADMIN"),
   async (req: AuthenticatedRequest, res: Response) => {
-    const { department, startDate, clearanceLevel, managedCollectionIds } = req.body;
-    console.log("PROFILE UPDATE BODY:", req.body);
-    // OrkaAuth sign-in on (§5): clearance and international access are
-    // OrkaVault groups, changed through OrkaAuth's admin API; the department
-    // is an Org- group (OrkaHR / portal), which an app token can't change.
-    // startDate and managed collections stay local.
-    const viaOrkaAuth: string[] = [];
     if (ORKAAUTH_ENABLED) {
-      const targetId = asString(req.params.id)!;
-      const { internationalAccess } = req.body;
-      const current = await prisma.user.findUnique({
-        where: { id: targetId },
-        select: { department: true, clearanceLevel: true, internationalAccess: true },
-      });
-      if (!current) {
-        res.status(404).json({ error: "User not found." });
-        return;
-      }
-      if (department !== undefined && department !== current.department) {
-        res.status(409).json({
-          error: "Departments come from OrkaAuth (OrkaHR). Change it there; OrkaVault picks it up at the person's next sign-in.",
-          code: "orkaauth_managed",
-        });
-        return;
-      }
-      const wantedClearance: string | null | undefined =
-        clearanceLevel === undefined ? undefined : clearanceLevel || null;
-      if (wantedClearance && !CLEARANCE_LEVELS.includes(wantedClearance)) {
-        res.status(400).json({ error: "Unknown clearance level." });
-        return;
-      }
-      if (internationalAccess !== undefined && typeof internationalAccess !== "boolean") {
-        res.status(400).json({ error: "internationalAccess must be true or false." });
-        return;
-      }
-      try {
-        if (wantedClearance !== undefined && wantedClearance !== current.clearanceLevel) {
-          await setClearanceViaOrkaAuth(req, targetId, wantedClearance);
-          viaOrkaAuth.push("clearanceLevel");
-        }
-        if (internationalAccess !== undefined && internationalAccess !== current.internationalAccess) {
-          await setInternationalViaOrkaAuth(req, targetId, internationalAccess);
-          viaOrkaAuth.push("internationalAccess");
-        }
-      } catch (error) {
-        sendRoleError(res, error, "Profile change");
-        return;
-      }
+      refuseManagedInOrkaAuth(res);
+      return;
     }
+    const { department, startDate, clearanceLevel, managedCollectionIds } = req.body;
     try {
       const updated = await prisma.user.update({
         where: { id: asString(req.params.id) },
         data: {
-          ...(department !== undefined && !ORKAAUTH_ENABLED && { department }),
+          ...(department !== undefined && { department }),
           ...(startDate !== undefined && {
             startDate: startDate ? new Date(startDate) : undefined,
           }),
-          ...(clearanceLevel !== undefined && !ORKAAUTH_ENABLED && { clearanceLevel: clearanceLevel ?? null }),
+          ...(clearanceLevel !== undefined && { clearanceLevel: clearanceLevel ?? null }),
           ...(managedCollectionIds !== undefined && {
             managedCollections: {
               set: managedCollectionIds.map((id: string) => ({ id }))
@@ -562,16 +489,9 @@ router.patch(
         include: { managedCollections: true },
       });
       // Field names only, never values.
-      const fields = ORKAAUTH_ENABLED
-        ? [
-            ...viaOrkaAuth,
-            ...Object.entries({ startDate, managedCollectionIds })
-              .filter(([, v]) => v !== undefined)
-              .map(([k]) => k),
-          ]
-        : Object.entries({ department, startDate, clearanceLevel, managedCollectionIds })
-            .filter(([, v]) => v !== undefined)
-            .map(([k]) => k);
+      const fields = Object.entries({ department, startDate, clearanceLevel, managedCollectionIds })
+        .filter(([, v]) => v !== undefined)
+        .map(([k]) => k);
       if (fields.length > 0) {
         await writeAudit({
           action: "USER_PROFILE_UPDATED",
@@ -643,6 +563,10 @@ router.patch(
   requireAuth,
   requireRole("ADMIN"),
   async (req: AuthenticatedRequest, res: Response) => {
+    if (ORKAAUTH_ENABLED) {
+      refuseManagedInOrkaAuth(res);
+      return;
+    }
     try {
       const user = await prisma.user.findUnique({
         where: { id: asString(req.params.id) },

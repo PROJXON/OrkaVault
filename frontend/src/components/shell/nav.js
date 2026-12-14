@@ -45,7 +45,7 @@ export const NAV_GROUPS = [
       { id: "manage", label: "Manage console", href: "/manage", icon: LayoutGrid, roles: ADMIN },
       { id: "approvals", label: "Approvals", href: "/approvals", icon: CheckSquare, roles: STAFF, count: "approvals", countTip: "pending access requests" },
       { id: "my-collections", label: "My collections", href: "/my-collections", icon: Folder, roles: ["MANAGER"] },
-      { id: "users", label: "Users & roles", href: "/users", icon: UserCog, roles: ADMIN, count: "users", countTip: "registrations awaiting approval" },
+      { id: "users", label: "Users & roles", href: "/users", icon: UserCog, roles: ADMIN, classicOnly: true, count: "users", countTip: "registrations awaiting approval" },
       { id: "directory", label: "Directory", href: "/directory", icon: Contact, roles: ADMIN },
       { id: "collections", label: "Collections", href: "/collections", icon: FolderTree, roles: ADMIN },
       { id: "health", label: "Health audit", href: "/health", icon: Activity, roles: ADMIN },
@@ -77,10 +77,11 @@ export const NAV_GROUPS = [
 export const isWithin = (pathname, href) => !!href && (pathname === href || pathname.startsWith(href + "/"));
 
 /** The groups and items this role sees; empty groups are dropped. */
-export function navFor(role) {
-  return NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((it) => it.roles.includes(role)) })).filter(
-    (g) => g.items.length > 0,
-  );
+export function navFor(role, orkaAuth) {
+  return NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((it) => it.roles.includes(role) && !(orkaAuth && it.classicOnly)),
+  })).filter((g) => g.items.length > 0);
 }
 
 /** Does this group hold the current page (itself or a child)? */

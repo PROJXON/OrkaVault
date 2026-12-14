@@ -14,5 +14,6 @@ export function orkaAuthLinks(portalUrl) {
     password: `${base}/account/password`,
     mfa: `${base}/account/mfa`,
     approvals: `${base}/admin/approvals`,
+    user: (id) => `${base}/admin/users/${encodeURIComponent(id)}`,
   };
 }
