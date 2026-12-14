@@ -11,9 +11,19 @@
  */
 import { Jimp } from "jimp";
 import jsQR from "jsqr";
-import { generate } from "otplib";
+import { createGuardrails, generate } from "otplib";
 
 const TOTP_PERIOD_SECONDS = 30;
+const MIN_IMPORTED_SECRET_BYTES = 10;
+const importedSecretGuardrails = createGuardrails({ MIN_SECRET_BYTES: MIN_IMPORTED_SECRET_BYTES });
+
+async function generateOtp(secret: string): Promise<string> {
+  try {
+    return await generate({ secret, guardrails: importedSecretGuardrails });
+  } catch (e) {
+    throw new Error("That QR code's TOTP secret could not be used to generate a code.");
+  }
+}
 
 function toBuffer(dataUrl: string): Buffer {
   const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
@@ -60,7 +70,7 @@ export function extractTotpSecret(otpauthUri: string): string {
 /** Throws if the uploaded image isn't a decodable, valid TOTP QR code. Used to validate uploads. */
 export async function validateTotpQrImage(dataUrl: string): Promise<void> {
   const uri = await decodeQrImage(dataUrl);
-  extractTotpSecret(uri);
+  await generateOtp(extractTotpSecret(uri));
 }
 
 /** Decodes the stored QR image and computes the current OTP + seconds until it rotates. */
@@ -69,7 +79,7 @@ export async function generateOtpFromQrImage(
 ): Promise<{ otp: string; secondsRemaining: number }> {
   const uri = await decodeQrImage(dataUrl);
   const secret = extractTotpSecret(uri);
-  const otp = await generate({ secret });
+  const otp = await generateOtp(secret);
   const epoch = Math.floor(Date.now() / 1000);
   const secondsRemaining = TOTP_PERIOD_SECONDS - (epoch % TOTP_PERIOD_SECONDS);
   return { otp, secondsRemaining };
