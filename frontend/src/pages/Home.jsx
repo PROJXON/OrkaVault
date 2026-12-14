@@ -230,7 +230,7 @@ export default function Home() {
   // ---- Your next step (a staff/admin step is hidden while previewing a lower role)
   let step = data.nextStep;
   if (step && step.kind === "approve" && !isStaff) step = null;
-  if (step && (step.kind === "signups" || step.kind === "alerts") && !isAdmin) step = null;
+  if (step && step.kind === "alerts" && !isAdmin) step = null;
   let next;
   if (!step) {
     next = {
@@ -252,13 +252,6 @@ export default function Home() {
       text: `${plural(step.count, "request")} waiting · the oldest was sent ${ago(step.at)}.`,
       action: "Open Approvals",
       go: () => navigate("/approvals"),
-    };
-  } else if (step.kind === "signups") {
-    next = {
-      title: `${plural(step.count, "registration")} waiting for approval`,
-      text: "New users can't sign in until an admin approves them.",
-      action: "Review",
-      go: () => navigate("/users"),
     };
   } else {
     next = {

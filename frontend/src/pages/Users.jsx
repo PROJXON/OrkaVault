@@ -5,7 +5,6 @@ import { format } from "date-fns";
 import { useAuth } from "../lib/authContext";
 import { orkaAuthLinks } from "../lib/orkaAuthLinks";
 import { CLEARANCE_TIERS } from "../lib/clearance";
-import SignupsCard from "../components/SignupsCard";
 import {
   Avatar,
   Btn,
@@ -43,8 +42,9 @@ import {
  * OrkaAuth on (Phase 11c): role (User / Manager), clearance and
  * international access are saved through OrkaAuth by the backend; admin
  * roles and departments are read-only here; deactivate, bulk delete and
- * restore give way to a portal note; self-sign-ups come from OrkaAuth
- * (SignupsCard). The backend's refusal text is shown as is.
+ * restore give way to a portal note. Sign-up and access requests are
+ * decided in the OrkaAuth console (Phase 11f): a helper line links there.
+ * The backend's refusal text is shown as is.
  */
 
 const ROLE_LABEL = { USER: "User", MANAGER: "Manager", ADMIN: "Admin" };
@@ -429,7 +429,17 @@ export default function Users() {
           </section>
         ) : (
           <>
-            {orkaAuth && <SignupsCard />}
+            {orkaAuth && (
+              <p className="ov-muted-note">
+                Sign-up and access requests are decided in OrkaAuth.
+                {orkaLinks && (
+                  <>
+                    {" "}
+                    <a href={orkaLinks.approvals}>Open the OrkaAuth console</a>
+                  </>
+                )}
+              </p>
+            )}
             {orkaAuth && (
               <div className="ov-note" style={{ "--tone": "var(--brand)" }}>
                 <span className="ov-note-h">

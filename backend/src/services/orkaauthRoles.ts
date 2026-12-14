@@ -12,7 +12,6 @@ import type { Role } from "../lib/prismaClient";
 import { prisma } from "../lib/prismaClient";
 import { orkaAuthConfig } from "../config/orkaauth";
 import type { AuthenticatedRequest } from "../middleware/auth";
-import { writeAuditSafe } from "./audit";
 import { CLEARANCE_GROUPS, GROUP } from "./orkaauthToken";
 
 const TIMEOUT_MS = 10_000;
@@ -68,13 +67,7 @@ async function change(req: AuthenticatedRequest, targetId: string, action: Actio
   // Revoking a role the person doesn't hold is already the wanted state.
   if (action === "revoke" && response.status === 409 && reason === "not_held") return;
 
-  await writeAuditSafe({
-    action: "ORKAAUTH_ROLE_CHANGE_REFUSED",
-    userId: req.user!.id,
-    actorEmail: req.user!.email,
-    metadata: { targetUserId: targetId, group, action, status: response.status, ...(reason && { reason }) },
-    req,
-  });
+  // The refusal is in OrkaAuth's audit log (role.change_refused, Phase 11g).
   const message = (reason && REASONS[reason]) ?? MESSAGES[response.status] ?? "OrkaAuth is unavailable. Try again.";
   throw new OrkaAuthRoleError(response.status >= 500 ? 502 : response.status, message, reason);
 }

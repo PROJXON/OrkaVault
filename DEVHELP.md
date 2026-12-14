@@ -57,9 +57,9 @@ FRONTEND_URL=http://localhost:3001
   trailing slash (e.g. `http://localhost:3001/`). The step-up return must
   match it exactly.
 - Optional: `ORKAAUTH_BACKEND_URL` (when the API reaches OrkaAuth at a
-  different address than the issuer, e.g. in containers),
-  `ORKAAUTH_SIGNUP_KEY` (an `oasec_…` key with scope `signup:approve`;
-  without it sign-up approvals answer `{configured: false}`).
+  different address than the issuer, e.g. in containers). Sign-up and
+  access requests are decided in the OrkaAuth console; OrkaVault has no
+  sign-up key (removed in Phase 11f).
 - Webhooks need a public `https://` URL on port 443, so they don't reach a
   local API. Use the end-to-end rehearsal (OrkaAuth's phase 35) for them.
 - Production: the same variables on Render, with the production issuer,

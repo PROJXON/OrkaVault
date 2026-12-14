@@ -17,7 +17,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import type { Request } from "express";
 import { prisma } from "../lib/prismaClient";
 import { orkaAuthConfig } from "../config/orkaauth";
-import { writeAudit, writeAuditSafe } from "./audit";
+import { writeAudit } from "./audit";
 import { disconnectUser } from "./sseHub";
 
 export const TOLERANCE_SECONDS = 300;
@@ -50,18 +50,10 @@ export function verifyWebhookSignature(args: {
   return "ok";
 }
 
-// Rejections come from an unauthenticated endpoint: cap the audit rows so a
-// flood can't bury the log (same idea as EXTERNAL_API_AUTH_FAILED).
-const REJECT_AUDIT_CAP = 100;
-let rejectWindow = { start: 0, count: 0 };
-
-async function auditRejected(req: Request, reason: string) {
-  const now = Date.now();
-  if (now - rejectWindow.start > 60 * 60 * 1000) rejectWindow = { start: now, count: 0 };
+// Rejections are logged for the operator only; webhook deliveries are
+// audited in OrkaAuth (Phase 11g).
+function logRejected(reason: string) {
   console.error(JSON.stringify({ event: "orkaauth.webhook.rejected", reason }));
-  if (rejectWindow.count >= REJECT_AUDIT_CAP) return;
-  rejectWindow.count += 1;
-  await writeAuditSafe({ action: "ORKAAUTH_WEBHOOK_REJECTED", metadata: { reason }, req });
 }
 
 export interface WebhookReply {
@@ -84,7 +76,7 @@ export async function handleOrkaAuthWebhook(req: Request): Promise<WebhookReply>
     body,
   });
   if (verdict !== "ok") {
-    await auditRejected(req, verdict);
+    logRejected(verdict);
     return { status: 401, body: { error: "invalid_signature" } };
   }
   const deliveryId = id as string;
@@ -97,11 +89,11 @@ export async function handleOrkaAuthWebhook(req: Request): Promise<WebhookReply>
   try {
     event = JSON.parse(body.toString("utf8"));
   } catch {
-    await auditRejected(req, "body");
+    logRejected("body");
     return { status: 400, body: { error: "bad_body" } };
   }
   if (!event || event.id !== deliveryId) {
-    await auditRejected(req, "body");
+    logRejected("body");
     return { status: 400, body: { error: "bad_body" } };
   }
 
@@ -146,20 +138,19 @@ export async function handleOrkaAuthWebhook(req: Request): Promise<WebhookReply>
         await tx.user.update({ where: { id: user.id }, data: { tokensValidAfter: cutoff } });
       }
 
-      await writeAudit(
-        {
-          action: "ORKAAUTH_WEBHOOK_APPLIED",
-          metadata: {
-            type,
-            deliveryId,
-            targetUserId: user.id,
-            targetEmail: user.email,
-            ...(grantsRevoked !== undefined && { grantsRevoked }),
+      // The delivery itself is in OrkaAuth's audit log (Phase 11g). Only the
+      // offboarding cleanup changes OrkaVault data (grants), so only it is
+      // recorded here, as the same row a manual deactivation writes.
+      if (grantsRevoked !== undefined) {
+        await writeAudit(
+          {
+            action: "USER_DEACTIVATED",
+            metadata: { targetUserId: user.id, targetEmail: user.email, grantsRevoked, via: "orkaauth" },
+            req,
           },
-          req,
-        },
-        tx,
-      );
+          tx,
+        );
+      }
       return user.id;
     });
   } catch (error) {

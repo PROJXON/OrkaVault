@@ -15,11 +15,9 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { Router, Request, Response } from "express";
-import { prisma } from "../lib/prismaClient";
 import { orkaAuthConfig } from "../config/orkaauth";
 import { orkaAuthSignInLimiter } from "../middleware/rateLimit";
 import { clearCsrfCookie } from "../middleware/csrf";
-import { writeAuditSafe } from "../services/audit";
 import {
   clearSession,
   cookieNames,
@@ -76,20 +74,12 @@ const frontend = (path: string) => `${orkaAuthConfig().frontendUrl}${path}`;
 const FAILED_PATH = "/signed-out?error=signin_failed";
 const NO_ACCESS_PATH = "/no-access";
 
-/** The AuditLog userId FK must point at a real row: only pass a known sub. */
-async function knownUserId(sub: string | undefined): Promise<string | null> {
-  if (!sub) return null;
-  const user = await prisma.user.findUnique({ where: { id: sub }, select: { id: true } }).catch(() => null);
-  return user?.id ?? null;
-}
-
-async function refused(req: Request, reason: string, claims?: OrkaAuthClaims) {
-  await writeAuditSafe({
-    action: "ORKAAUTH_SIGNIN_REFUSED",
-    userId: await knownUserId(claims?.sub),
-    metadata: { reason, ...(claims?.session_id && { sessionId: claims.session_id }) },
-    req,
-  });
+/**
+ * Sign-in and sign-out are recorded in OrkaAuth's audit log, not here
+ * (Phase 11g). A refused callback leaves one log line for the operator.
+ */
+function refused(reason: string) {
+  console.warn(JSON.stringify({ event: "orkaauth.signin.refused", reason }));
 }
 
 // GET /login?next= — PKCE S256 + state + nonce in a short httpOnly cookie,
@@ -129,12 +119,12 @@ router.get("/callback", orkaAuthSignInLimiter, async (req: Request, res: Respons
 
   const { code, state, error } = req.query;
   if (!flow || typeof state !== "string" || !sameSecret(state, flow.state)) {
-    await refused(req, "STALE_STATE");
+    refused("STALE_STATE");
     res.redirect(303, frontend(FAILED_PATH));
     return;
   }
   if (error || typeof code !== "string" || !code) {
-    await refused(req, "NOT_COMPLETED");
+    refused("NOT_COMPLETED");
     res.redirect(303, frontend(FAILED_PATH));
     return;
   }
@@ -150,12 +140,11 @@ router.get("/callback", orkaAuthSignInLimiter, async (req: Request, res: Respons
   } catch (err) {
     // 403: the person holds no group for OrkaVault. No retry (GUIDE §2).
     if (err instanceof TokenEndpointError && err.status === 403) {
-      await refused(req, "NO_ACCESS");
+      refused("NO_ACCESS");
       res.redirect(303, frontend(NO_ACCESS_PATH));
       return;
     }
     console.error(JSON.stringify({ event: "orkaauth.signin.failed", step: "token", status: (err as TokenEndpointError).status ?? null }));
-    await refused(req, "TOKEN_ENDPOINT");
     res.redirect(303, frontend(FAILED_PATH));
     return;
   }
@@ -168,7 +157,6 @@ router.get("/callback", orkaAuthSignInLimiter, async (req: Request, res: Respons
     if (identity.sub !== claims.sub) throw new Error("id_token sub differs");
   } catch (err) {
     console.error(JSON.stringify({ event: "orkaauth.signin.failed", step: "verify", message: (err as Error).message }));
-    await refused(req, "BAD_TOKEN");
     res.redirect(303, frontend(FAILED_PATH));
     return;
   }
@@ -176,18 +164,11 @@ router.get("/callback", orkaAuthSignInLimiter, async (req: Request, res: Respons
   try {
     const synced = await syncUserFromClaims(claims, true);
     if (synced.kind !== "ok") {
-      await refused(req, synced.kind === "email_in_use" ? "EMAIL_IN_USE" : "NO_ACCESS", claims);
+      refused(synced.kind === "email_in_use" ? "EMAIL_IN_USE" : "NO_ACCESS");
       res.redirect(303, frontend(NO_ACCESS_PATH));
       return;
     }
     setSession(res, tokens);
-    await writeAuditSafe({
-      action: "ORKAAUTH_SIGNIN_SUCCESS",
-      userId: synced.user.id,
-      actorEmail: synced.user.email,
-      metadata: { ...(claims.session_id && { sessionId: claims.session_id }), ...(synced.created && { created: true }) },
-      req,
-    });
     res.redirect(303, frontend(flow.next));
   } catch (err) {
     console.error("[OrkaAuth] sign-in failed while saving the user:", err);
@@ -216,14 +197,6 @@ export async function orkaAuthSignOut(req: Request, res: Response): Promise<void
 
   clearSession(res);
   clearCsrfCookie(res);
-  if (session?.ok) {
-    await writeAuditSafe({
-      action: "ORKAAUTH_SIGNOUT",
-      userId: await knownUserId(session.claims.sub),
-      metadata: { ...(session.claims.session_id && { sessionId: session.claims.session_id }), everywhere: endedEverywhere },
-      req,
-    });
-  }
   if (!endedEverywhere) {
     res.status(502).json(SIGNOUT_INCOMPLETE);
     return;

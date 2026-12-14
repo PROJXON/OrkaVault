@@ -41,7 +41,7 @@ const groupKey = (id) => `orka.nav.group.${id}`;
 const POLICIES_OPEN_KEY = "orka.nav.docsPolicies"; // Phase 4d key, kept
 
 export default function Sidebar({ collapsed, onToggleCollapse, onNavigate }) {
-  const { user } = useAuth();
+  const { user, orkaAuth } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const { pathname } = location;
@@ -78,13 +78,14 @@ export default function Sidebar({ collapsed, onToggleCollapse, onNavigate }) {
       return !o;
     });
 
-  // ---- counts: pending approvals (MANAGER/ADMIN), pending registrations (ADMIN).
+  // ---- counts: pending approvals (MANAGER/ADMIN), pending registrations (ADMIN,
+  // OrkaAuth off only: with it on, sign-ups are decided in OrkaAuth, Phase 11f).
   // Cheap count endpoints, polled each minute and refreshed at once on
   // NAV_BADGES_REFRESH_EVENT so actions elsewhere clear them quickly.
   const [counts, setCounts] = useState({ approvals: 0, users: 0 });
   useEffect(() => {
     const isStaff = user.role === "MANAGER" || user.role === "ADMIN";
-    const isAdmin = user.role === "ADMIN";
+    const isAdmin = user.role === "ADMIN" && !orkaAuth;
     if (!isStaff) {
       setCounts({ approvals: 0, users: 0 });
       return undefined;
@@ -110,7 +111,7 @@ export default function Sidebar({ collapsed, onToggleCollapse, onNavigate }) {
       clearInterval(id);
       window.removeEventListener(NAV_BADGES_REFRESH_EVENT, load);
     };
-  }, [user.role, pathname]);
+  }, [user.role, orkaAuth, pathname]);
 
   // ---- Add: creating entries is ADMIN-only (POST /api/accounts); everyone
   // else gets Request access, which starts from an entry in the Vault.

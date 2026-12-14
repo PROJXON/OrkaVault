@@ -37,15 +37,12 @@ export interface OrkaAuthConfig {
   tokenUrl: string;
   jwksUrl: string;
   adminApiUrl: string;
-  externalApiUrl: string;
   portalUrl: string;
   clientId: string;
   redirectUri: string;
   /** Where the browser app lives (FRONTEND_URL): sign-in ends there. */
   frontendUrl: string;
   webhookSecret: string;
-  /** Optional until cutover step 8; null = sign-up approvals not configured. */
-  signupKey: string | null;
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
@@ -85,7 +82,6 @@ function load(): OrkaAuthConfig {
   // (containers); the issuer string in tokens stays ORKAAUTH_ISSUER.
   const backend = trimSlash(env.ORKAAUTH_BACKEND_URL?.trim() || issuer);
   const functions = backend.replace(/\/auth\/v1$/, "/functions/v1");
-  const signupKey = env.ORKAAUTH_SIGNUP_KEY?.trim() || null;
 
   return {
     issuer,
@@ -93,13 +89,11 @@ function load(): OrkaAuthConfig {
     tokenUrl: `${backend}/oauth/token`,
     jwksUrl: `${backend}/.well-known/jwks.json`,
     adminApiUrl: `${functions}/admin`,
-    externalApiUrl: `${functions}/external`,
     portalUrl,
     clientId,
     redirectUri: redirect.href,
     frontendUrl,
     webhookSecret,
-    signupKey,
   };
 }
 

@@ -15,6 +15,7 @@
  */
 import { prisma, Prisma } from "../lib/prismaClient";
 import type { AuthenticatedRequest } from "../middleware/auth";
+import { ORKAAUTH_ENABLED } from "../config/orkaauth";
 
 export type HomeUser = NonNullable<AuthenticatedRequest["user"]>;
 
@@ -336,7 +337,8 @@ async function approvalStats(u: HomeUser, now: Date) {
 
 async function adminStats(now: Date, openAlerts: number) {
   const [pendingUsers, usersEnding, flaggedThisWeek, apiKeysExpiring, qrPending] = await Promise.all([
-    prisma.user.count({ where: { active: false, revoked: false } }), // same as GET /users/pending-count
+    // Same as GET /users/pending-count. With OrkaAuth on, sign-ups are decided there (Phase 11f).
+    ORKAAUTH_ENABLED ? Promise.resolve(0) : prisma.user.count({ where: { active: false, revoked: false } }),
     prisma.user.count({ where: { active: true, endDate: { gt: now, lte: new Date(now.getTime() + 14 * DAY) } } }),
     prisma.workspaceActivityEvent.count({ where: { flagged: true, occurredAt: { gte: new Date(now.getTime() - 7 * DAY) } } }),
     prisma.apiKey.count({ where: { revokedAt: null, expiresAt: { gt: now, lte: new Date(now.getTime() + 7 * DAY) } } }),
@@ -402,8 +404,6 @@ export async function buildHome(u: HomeUser) {
       at: counts.oldestPending.submittedAt,
       count: counts.pendingApprovals,
     };
-  } else if (admin && admin.pendingUsers > 0) {
-    nextStep = { kind: "signups", count: admin.pendingUsers };
   } else if (admin && admin.openAlerts > 0) {
     nextStep = { kind: "alerts", count: admin.openAlerts };
   }

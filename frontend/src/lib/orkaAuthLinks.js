@@ -13,5 +13,6 @@ export function orkaAuthLinks(portalUrl) {
     home: `${base}/`,
     password: `${base}/account/password`,
     mfa: `${base}/account/mfa`,
+    approvals: `${base}/admin/approvals`,
   };
 }

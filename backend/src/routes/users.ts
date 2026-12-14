@@ -22,7 +22,6 @@ import {
   setInternationalViaOrkaAuth,
   setRoleViaOrkaAuth,
 } from "../services/orkaauthRoles";
-import { SignupError, approveSignup, countSignups, declineSignup, listSignups } from "../services/orkaauthSignups";
 
 const router = Router();
 
@@ -84,12 +83,8 @@ router.get(
   requireRole("ADMIN"),
   async (_req: AuthenticatedRequest, res: Response) => {
     if (ORKAAUTH_ENABLED) {
-      // Sign-ups now wait in OrkaAuth (§7); 0 until the key is configured.
-      try {
-        res.json({ count: await countSignups() });
-      } catch (error) {
-        res.status(error instanceof SignupError ? error.status : 500).json({ error: "Failed to count pending sign-ups." });
-      }
+      // Sign-ups and access requests are decided in OrkaAuth (Phase 11f).
+      res.json({ count: 0 });
       return;
     }
     try {
@@ -100,80 +95,6 @@ router.get(
     }
   },
 );
-
-// ─── Self-sign-up approvals through OrkaAuth (Phase 11b §7) ─────────────
-// Registered only with the flag on: with it off these paths don't exist.
-if (ORKAAUTH_ENABLED) {
-  const sendSignupError = (res: Response, error: unknown) => {
-    if (error instanceof SignupError) {
-      res.status(error.status).json({ error: error.message, ...(error.code && { code: error.code }) });
-      return;
-    }
-    console.error("[Signups]", error);
-    res.status(500).json({ error: "Something went wrong with sign-up approvals." });
-  };
-
-  // GET /api/users/signups — pending self-sign-ups, oldest first [ADMIN]
-  router.get("/signups", requireAuth, requireRole("ADMIN"), async (_req: AuthenticatedRequest, res: Response) => {
-    try {
-      res.json(await listSignups());
-    } catch (error) {
-      sendSignupError(res, error);
-    }
-  });
-
-  // POST /api/users/signups/:id/approve — grants no roles [ADMIN]
-  router.post(
-    "/signups/:id/approve",
-    requireAuth,
-    requireRole("ADMIN"),
-    async (req: AuthenticatedRequest, res: Response) => {
-      try {
-        const pending = await listSignups();
-        const signup = pending.configured ? pending.items.find((s) => s.id === asString(req.params.id)) : undefined;
-        const result = await approveSignup(asString(req.params.id), req.user!.id);
-        // Safe: OrkaAuth already applied it, so a failed audit write must
-        // not report the approval as failed.
-        await writeAuditSafe({
-          action: "SIGNUP_APPROVED",
-          ...actor(req),
-          metadata: { signupId: result.id, ...(signup && { targetEmail: signup.email }) },
-        });
-        res.json({ ...result, message: "Approved. Grant their OrkaVault role next." });
-      } catch (error) {
-        sendSignupError(res, error);
-      }
-    },
-  );
-
-  // POST /api/users/signups/:id/decline  { reason? } [ADMIN]
-  router.post(
-    "/signups/:id/decline",
-    requireAuth,
-    requireRole("ADMIN"),
-    async (req: AuthenticatedRequest, res: Response) => {
-      const rawReason = req.body?.reason;
-      if (rawReason !== undefined && rawReason !== null && typeof rawReason !== "string") {
-        res.status(400).json({ error: "reason must be text." });
-        return;
-      }
-      const reason = (rawReason ?? "").trim().slice(0, 500) || undefined;
-      try {
-        const pending = await listSignups();
-        const signup = pending.configured ? pending.items.find((s) => s.id === asString(req.params.id)) : undefined;
-        const result = await declineSignup(asString(req.params.id), req.user!.id, reason);
-        await writeAuditSafe({
-          action: "SIGNUP_DECLINED",
-          ...actor(req),
-          metadata: { signupId: result.id, ...(signup && { targetEmail: signup.email }), ...(reason && { reason }) },
-        });
-        res.json({ ...result, message: "Sign-up declined." });
-      } catch (error) {
-        sendSignupError(res, error);
-      }
-    },
-  );
-}
 
 // OrkaAuth sign-in on: MFA is OrkaAuth's, so the forced MFA reset and its
 // status are absent (§5).
